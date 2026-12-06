@@ -691,6 +691,21 @@ public class MainActivity extends AppCompatActivity {
         public String getNativeVersion() {
             return BuildConfig.VERSION_NAME;
         }
+
+        @JavascriptInterface
+        public void reloadUpdatedApp() {
+            runOnUiThread(() -> {
+                if (webView != null) {
+                    try {
+                        // Clear HTTP disk cache only while preserving localStorage, IndexedDB, cookies & offline music
+                        webView.clearCache(false);
+                        webView.loadUrl(APP_URL);
+                    } catch (Exception ignored) {
+                        webView.reload();
+                    }
+                }
+            });
+        }
     }
 
     private void checkPermissions() {
@@ -731,6 +746,14 @@ public class MainActivity extends AppCompatActivity {
                     pendingPermissionRequest = null;
                 }
             }
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (webView != null) {
+            webView.evaluateJavascript("window.__raiwaveCheckOta && window.__raiwaveCheckOta(false);", null);
         }
     }
 

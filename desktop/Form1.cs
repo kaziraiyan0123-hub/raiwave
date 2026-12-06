@@ -66,12 +66,21 @@ public partial class Form1 : Form
     private static readonly HttpClient _httpClient = new HttpClient();
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _activeDownloads = new();
     private string _offlineDir = "";
+    private DateTime _lastOtaCheckUtc = DateTime.MinValue;
 
     public Form1()
     {
         InitializeComponent();
         ConfigureWindow();
         InitializeWebView();
+        this.Activated += async (s, e) =>
+        {
+            if ((DateTime.UtcNow - _lastOtaCheckUtc).TotalSeconds >= 45 && _webView?.CoreWebView2 != null)
+            {
+                _lastOtaCheckUtc = DateTime.UtcNow;
+                await EmitJsAsync("window.__raiwaveCheckOta && window.__raiwaveCheckOta(false);");
+            }
+        };
     }
 
     private void ConfigureWindow()
@@ -252,6 +261,15 @@ public partial class Form1 : Form
                         bool exists = info.Exists && info.Length > 1024;
                         string localUrl = exists ? $"https://raiwave-offline.local/track/{safeId}" : "";
                         await EmitJsAsync($"window.__raiwaveDesktopAudioCheck && window.__raiwaveDesktopAudioCheck({JsonSerializer.Serialize(trackId)}, {(exists ? "true" : "false")}, {(exists ? info.Length : 0)}, {JsonSerializer.Serialize(localUrl)})");
+                    }
+                    else if (action == "otaReload")
+                    {
+                        if (_webView?.CoreWebView2 != null)
+                        {
+                            // Clear ONLY HTTP disk cache while preserving localStorage, IndexedDB, and OfflineAudio
+                            await _webView.CoreWebView2.Profile.ClearBrowsingDataAsync(CoreWebView2BrowsingDataKinds.DiskCache);
+                            _webView.CoreWebView2.Reload();
+                        }
                     }
                 }
                 catch { }

@@ -1,24 +1,55 @@
-// RAIWAVE Service Worker for Offline PWA & Fast Automatic Updates
-const CACHE_NAME = 'raiwave-v2.0.0-r3'
-const ASSETS_TO_CACHE = [
+// RAIWAVE Service Worker for Offline PWA & Seamless Over-The-Air Asset Updates
+const RAW_STAMP = '__RAIWAVE_SW_CACHE__'
+const CACHE_NAME = RAW_STAMP.startsWith('__RAIWAVE') ? 'raiwave-v2.0.0-dev' : RAW_STAMP
+const CORE_SHELL_ASSETS = [
   '/',
   '/index.html',
   '/manifest.webmanifest',
   '/icon-192.png',
-  '/icon-512.png'
+  '/icon-512.png',
 ]
 
-// Message listener for instant updates from client
+// Message listener for instant OTA activation and background asset pre-caching
 self.addEventListener('message', (event) => {
-  if (event.data && event.data.type === 'SKIP_WAITING') {
+  const data = event.data
+  if (!data) return
+
+  if (data.type === 'SKIP_WAITING') {
     self.skipWaiting()
+    return
+  }
+
+  if (data.type === 'PRECACHE_ASSETS' && Array.isArray(data.urls)) {
+    const urls = data.urls.filter((u) => typeof u === 'string' && u.startsWith('/'))
+    event.waitUntil(
+      caches.open(CACHE_NAME).then(async (cache) => {
+        await Promise.all(
+          urls.map(async (url) => {
+            try {
+              const res = await fetch(url, { cache: 'reload' })
+              if (res && res.ok) {
+                await cache.put(url, res)
+              }
+            } catch {
+              // Ignore individual prefetch failure cleanly
+            }
+          })
+        )
+      })
+    )
   }
 })
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) => {
-      return cache.addAll(ASSETS_TO_CACHE).catch(() => {})
+      return Promise.all(
+        CORE_SHELL_ASSETS.map((url) =>
+          fetch(url, { cache: 'no-cache' })
+            .then((res) => (res && res.ok ? cache.put(url, res) : null))
+            .catch(() => null)
+        )
+      )
     })
   )
   self.skipWaiting()
@@ -30,9 +61,9 @@ self.addEventListener('activate', (event) => {
       return Promise.all(
         keys.map((key) => {
           if (key !== CACHE_NAME) {
-            console.log('[SW] Purging outdated cache:', key)
             return caches.delete(key)
           }
+          return null
         })
       )
     })
@@ -42,17 +73,28 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return
-  if (!event.request.url.startsWith(self.location.origin)) return
+  const reqUrl = new URL(event.request.url)
+  if (reqUrl.origin !== self.location.origin) return
 
-  // NETWORK-FIRST for HTML documents and navigation:
-  // Guarantees mobile users and desktop apps immediately receive latest Vercel deployments!
-  if (event.request.mode === 'navigate' || event.request.destination === 'document') {
+  // NEVER cache OTA manifest, Service Worker script, API calls, or native downloads
+  if (
+    reqUrl.pathname === '/version.json' ||
+    reqUrl.pathname === '/sw.js' ||
+    reqUrl.pathname.startsWith('/api/') ||
+    reqUrl.pathname.endsWith('.apk') ||
+    reqUrl.pathname.endsWith('.exe')
+  ) {
+    return
+  }
+
+  // NETWORK-FIRST (with HTTP cache bypass) for HTML documents & SPA navigation
+  if (event.request.mode === 'navigate' || event.request.destination === 'document' || reqUrl.pathname === '/' || reqUrl.pathname === '/index.html') {
     event.respondWith(
-      fetch(event.request)
+      fetch(event.request, { cache: 'no-store' })
         .then((networkResponse) => {
           if (networkResponse && networkResponse.status === 200) {
             const responseToCache = networkResponse.clone()
-            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, responseToCache))
+            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, responseToCache).catch(() => {}))
           }
           return networkResponse
         })
@@ -61,7 +103,24 @@ self.addEventListener('fetch', (event) => {
     return
   }
 
-  // Stale-While-Revalidate for other static assets
+  // Hashed immutable Vite assets (/assets/...): Cache-First for speed, network fallback
+  if (reqUrl.pathname.startsWith('/assets/')) {
+    event.respondWith(
+      caches.match(event.request).then((cachedResponse) => {
+        if (cachedResponse) return cachedResponse
+        return fetch(event.request).then((networkResponse) => {
+          if (networkResponse && networkResponse.status === 200 && networkResponse.type === 'basic') {
+            const copy = networkResponse.clone()
+            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy).catch(() => {}))
+          }
+          return networkResponse
+        })
+      })
+    )
+    return
+  }
+
+  // Stale-While-Revalidate for unhashed icons/manifest
   event.respondWith(
     caches.match(event.request).then((cachedResponse) => {
       const fetchPromise = fetch(event.request)

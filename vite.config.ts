@@ -1,6 +1,76 @@
 import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
+import fs from 'node:fs'
+import path from 'node:path'
+
+function getBuildMeta() {
+  let pkgVersion = '2.0.0'
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf8'))
+    if (pkg?.version) pkgVersion = String(pkg.version)
+  } catch {}
+  const builtAt = new Date().toISOString()
+  const stamp = Date.now().toString(36)
+  const buildId = `${pkgVersion}-${stamp}`
+  return { pkgVersion, builtAt, buildId }
+}
+
+function otaBuildManifestPlugin(meta: { pkgVersion: string; builtAt: string; buildId: string }): Plugin {
+  return {
+    name: 'raiwave-ota-manifest',
+    configureServer(server) {
+      server.middlewares.use('/version.json', (_req, res) => {
+        res.statusCode = 200
+        res.setHeader('Content-Type', 'application/json')
+        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate')
+        res.end(
+          JSON.stringify(
+            {
+              version: meta.pkgVersion,
+              buildId: meta.buildId,
+              builtAt: meta.builtAt,
+              assets: [],
+            },
+            null,
+            2
+          )
+        )
+      })
+    },
+    generateBundle(_options, bundle) {
+      const assets: string[] = []
+      for (const fileName of Object.keys(bundle)) {
+        if (/\.(js|css|woff2?|png|svg)$/i.test(fileName) && !fileName.endsWith('.map')) {
+          assets.push(`/${fileName.replace(/^\/+/, '')}`)
+        }
+      }
+      this.emitFile({
+        type: 'asset',
+        fileName: 'version.json',
+        source: JSON.stringify(
+          {
+            version: meta.pkgVersion,
+            buildId: meta.buildId,
+            builtAt: meta.builtAt,
+            assets,
+          },
+          null,
+          2
+        ),
+      })
+    },
+    writeBundle(options) {
+      // Automatically stamp dist/sw.js with the unique buildId so every deploy rotates SW cache cleanly
+      const outDir = options.dir ? path.resolve(options.dir) : path.resolve(process.cwd(), 'dist')
+      const swPath = path.join(outDir, 'sw.js')
+      if (fs.existsSync(swPath)) {
+        const swContent = fs.readFileSync(swPath, 'utf8').replaceAll('__RAIWAVE_SW_CACHE__', `raiwave-${meta.buildId}`)
+        fs.writeFileSync(swPath, swContent, 'utf8')
+      }
+    },
+  }
+}
 
 function youtubeResolverPlugin(): Plugin {
   const cache = new Map<string, string>()
@@ -151,10 +221,18 @@ function youtubeResolverPlugin(): Plugin {
   }
 }
 
+const BUILD_META = getBuildMeta()
+
 export default defineConfig({
+  define: {
+    __RAIWAVE_BUILD_ID__: JSON.stringify(BUILD_META.buildId),
+    __RAIWAVE_BUILT_AT__: JSON.stringify(BUILD_META.builtAt),
+    __RAIWAVE_APP_VERSION__: JSON.stringify(BUILD_META.pkgVersion),
+  },
   plugins: [
     react(),
     tailwindcss(),
     youtubeResolverPlugin(),
+    otaBuildManifestPlugin(BUILD_META),
   ],
 })

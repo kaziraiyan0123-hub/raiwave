@@ -16,6 +16,7 @@ import { AndroidMediaNotificationCard } from './components/AndroidMediaNotificat
 import { UpNextPanel } from './components/UpNextPanel'
 import { DedicatedVisualizerModal } from './components/visualizer/DedicatedVisualizerModal'
 import { OfficialWebsiteView } from './components/website/OfficialWebsiteView'
+import { AutoUpdateBanner } from './components/AutoUpdateBanner'
 
 function MainAppShell() {
   const { dynamicTheme, appMode } = usePlayer()
@@ -28,6 +29,7 @@ function MainAppShell() {
         {/* Preserve background audio playback engine */}
         <YouTubeIframeContainer />
         <ToastNotification />
+        <AutoUpdateBanner />
       </div>
     )
   }
@@ -51,6 +53,7 @@ function MainAppShell() {
 
       {/* Floating Glass Feedback Toast */}
       <ToastNotification />
+      <AutoUpdateBanner />
 
       {/* User Gmail Profile & Account Modal */}
       <ProfileModal />
