@@ -24,6 +24,7 @@ import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
 import android.webkit.URLUtil;
+import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -32,6 +33,8 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Toast;
 import androidx.activity.OnBackPressedCallback;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
@@ -59,6 +62,8 @@ public class MainActivity extends AppCompatActivity {
     private static MainActivity instance;
     private BackgroundAudioWebView webView;
     private PermissionRequest pendingPermissionRequest;
+    private ValueCallback<Uri[]> filePathCallback;
+    private ActivityResultLauncher<Intent> fileChooserLauncher;
     private final ConcurrentHashMap<String, AtomicBoolean> activeDownloadCancels = new ConcurrentHashMap<>();
 
     private String sanitizeId(String trackId) {
@@ -144,6 +149,29 @@ public class MainActivity extends AppCompatActivity {
         window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
         window.setStatusBarColor(Color.parseColor("#090D13"));
         window.setNavigationBarColor(Color.parseColor("#090D13"));
+
+        fileChooserLauncher = registerForActivityResult(
+                new ActivityResultContracts.StartActivityForResult(),
+                result -> {
+                    if (filePathCallback == null) return;
+                    Uri[] results = null;
+                    if (result.getResultCode() == RESULT_OK && result.getData() != null) {
+                        Intent data = result.getData();
+                        String dataString = data.getDataString();
+                        if (dataString != null) {
+                            results = new Uri[]{Uri.parse(dataString)};
+                        } else if (data.getClipData() != null && data.getClipData().getItemCount() > 0) {
+                            int count = data.getClipData().getItemCount();
+                            results = new Uri[count];
+                            for (int i = 0; i < count; i++) {
+                                results[i] = data.getClipData().getItemAt(i).getUri();
+                            }
+                        }
+                    }
+                    filePathCallback.onReceiveValue(results);
+                    filePathCallback = null;
+                }
+        );
 
         webView = new BackgroundAudioWebView(this);
         webView.setBackgroundColor(Color.parseColor("#090D13"));
@@ -377,6 +405,45 @@ public class MainActivity extends AppCompatActivity {
                     }
                     request.grant(request.getResources());
                 });
+            }
+
+            @Override
+            public boolean onShowFileChooser(
+                    WebView view,
+                    ValueCallback<Uri[]> callback,
+                    FileChooserParams fileChooserParams
+            ) {
+                if (MainActivity.this.filePathCallback != null) {
+                    MainActivity.this.filePathCallback.onReceiveValue(null);
+                    MainActivity.this.filePathCallback = null;
+                }
+                MainActivity.this.filePathCallback = callback;
+
+                try {
+                    Intent contentSelectionIntent = new Intent(Intent.ACTION_GET_CONTENT);
+                    contentSelectionIntent.addCategory(Intent.CATEGORY_OPENABLE);
+                    String[] acceptTypes = fileChooserParams != null ? fileChooserParams.getAcceptTypes() : null;
+                    boolean wantsImage = false;
+                    if (acceptTypes != null) {
+                        for (String t : acceptTypes) {
+                            if (t != null && t.toLowerCase().contains("image")) {
+                                wantsImage = true;
+                                break;
+                            }
+                        }
+                    }
+                    contentSelectionIntent.setType(wantsImage ? "image/*" : "*/*");
+                    Intent chooserIntent = Intent.createChooser(contentSelectionIntent, "Select Profile Photo");
+                    fileChooserLauncher.launch(chooserIntent);
+                    return true;
+                } catch (Exception e) {
+                    if (MainActivity.this.filePathCallback != null) {
+                        MainActivity.this.filePathCallback.onReceiveValue(null);
+                        MainActivity.this.filePathCallback = null;
+                    }
+                    Toast.makeText(MainActivity.this, "Unable to open photo picker.", Toast.LENGTH_SHORT).show();
+                    return false;
+                }
             }
         });
     }
@@ -681,6 +748,10 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        if (filePathCallback != null) {
+            filePathCallback.onReceiveValue(null);
+            filePathCallback = null;
+        }
         instance = null;
         super.onDestroy();
     }

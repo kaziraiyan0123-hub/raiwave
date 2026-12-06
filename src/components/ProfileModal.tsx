@@ -17,57 +17,102 @@ import {
   LISTENING_STATS_EVENT,
 } from '../services/listeningStatsService'
 
-const ALLOWED_IMAGE_TYPES = new Set([
-  'image/jpeg',
-  'image/jpg',
-  'image/png',
-  'image/webp',
-  'image/gif',
-])
-const MAX_UPLOAD_BYTES = 2 * 1024 * 1024 // 2 MB
+const MAX_RAW_UPLOAD_BYTES = 20 * 1024 * 1024 // 20 MB raw mobile camera/gallery limit before downscaling
 const MAX_AVATAR_DIMENSION = 256
+const IMAGE_EXTENSION_RE = /\.(jpe?g|png|webp|gif|bmp|avif|heic|heif)$/i
 
-function resizeAvatarToDataUrl(file: File): Promise<string> {
+function isLikelyImageFile(file: File): boolean {
+  const mime = (file.type || '').toLowerCase()
+  if (mime.startsWith('image/')) return true
+  if (!mime && IMAGE_EXTENSION_RE.test(file.name || '')) return true
+  // Android content providers occasionally omit both extension and mime for gallery URIs
+  return mime === ''
+}
+
+function readFileAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
     reader.onerror = () => reject(new Error('Could not read the selected image file.'))
     reader.onload = () => {
-      const rawUrl = typeof reader.result === 'string' ? reader.result : ''
-      if (!rawUrl) {
-        reject(new Error('Invalid image file contents.'))
-        return
-      }
-      // Preserve small animated GIFs directly if under 350 KB
-      if (file.type === 'image/gif' && file.size <= 350 * 1024) {
-        resolve(rawUrl)
-        return
-      }
-
-      const img = new Image()
-      img.onerror = () => reject(new Error('Unsupported or corrupted image file.'))
-      img.onload = () => {
-        try {
-          const canvas = document.createElement('canvas')
-          const scale = Math.min(1, MAX_AVATAR_DIMENSION / Math.max(img.width, img.height))
-          const targetW = Math.max(1, Math.round(img.width * scale))
-          const targetH = Math.max(1, Math.round(img.height * scale))
-          canvas.width = targetW
-          canvas.height = targetH
-          const ctx = canvas.getContext('2d')
-          if (!ctx) {
-            resolve(rawUrl)
-            return
-          }
-          ctx.drawImage(img, 0, 0, targetW, targetH)
-          const output = canvas.toDataURL('image/webp', 0.86)
-          resolve(output || rawUrl)
-        } catch {
-          resolve(rawUrl)
-        }
-      }
-      img.src = rawUrl
+      const res = typeof reader.result === 'string' ? reader.result : ''
+      if (res) resolve(res)
+      else reject(new Error('Invalid image file contents.'))
     }
     reader.readAsDataURL(file)
+  })
+}
+
+async function resizeAvatarToDataUrl(file: File): Promise<string> {
+  // Preserve small animated GIFs directly if under 350 KB
+  if (file.type === 'image/gif' && file.size <= 350 * 1024) {
+    return readFileAsDataUrl(file)
+  }
+
+  const objectUrl = typeof URL !== 'undefined' && URL.createObjectURL ? URL.createObjectURL(file) : ''
+  const srcUrl = objectUrl || (await readFileAsDataUrl(file))
+
+  return new Promise((resolve, reject) => {
+    const img = new Image()
+    const cleanup = () => {
+      if (objectUrl) {
+        try {
+          URL.revokeObjectURL(objectUrl)
+        } catch {}
+      }
+    }
+    img.onerror = async () => {
+      cleanup()
+      // Fallback via FileReader if blob URL fails in older WebViews
+      if (objectUrl) {
+        try {
+          const dataUrl = await readFileAsDataUrl(file)
+          if (dataUrl.startsWith('data:image/')) {
+            resolve(dataUrl)
+            return
+          }
+        } catch {}
+      }
+      reject(new Error('Unsupported or corrupted image file. Try JPG, PNG, or WebP.'))
+    }
+    img.onload = async () => {
+      try {
+        const canvas = document.createElement('canvas')
+        const maxSide = Math.max(img.width || 1, img.height || 1)
+        const scale = Math.min(1, MAX_AVATAR_DIMENSION / maxSide)
+        const targetW = Math.max(1, Math.round((img.width || MAX_AVATAR_DIMENSION) * scale))
+        const targetH = Math.max(1, Math.round((img.height || MAX_AVATAR_DIMENSION) * scale))
+        canvas.width = targetW
+        canvas.height = targetH
+        const ctx = canvas.getContext('2d')
+        if (!ctx) {
+          cleanup()
+          resolve(objectUrl ? await readFileAsDataUrl(file) : srcUrl)
+          return
+        }
+        ctx.drawImage(img, 0, 0, targetW, targetH)
+        let output = ''
+        try {
+          output = canvas.toDataURL('image/webp', 0.86)
+        } catch {}
+        if (!output || !output.startsWith('data:image/webp')) {
+          output = canvas.toDataURL('image/jpeg', 0.88)
+        }
+        cleanup()
+        if (output && output.startsWith('data:image/')) {
+          resolve(output)
+          return
+        }
+        resolve(objectUrl ? await readFileAsDataUrl(file) : srcUrl)
+      } catch {
+        cleanup()
+        try {
+          resolve(objectUrl ? await readFileAsDataUrl(file) : srcUrl)
+        } catch {
+          reject(new Error('Failed to process image.'))
+        }
+      }
+    }
+    img.src = srcUrl
   })
 }
 
@@ -92,8 +137,13 @@ export const ProfileModal: React.FC = () => {
   useEffect(() => {
     setName(userProfile.name || '')
     setAvatarDraft(userProfile.avatarUrl || '')
-    setFeedback(null)
-  }, [userProfile.name, userProfile.avatarUrl, isProfileOpen])
+  }, [userProfile.name, userProfile.avatarUrl])
+
+  useEffect(() => {
+    if (isProfileOpen) {
+      setFeedback(null)
+    }
+  }, [isProfileOpen])
 
   useEffect(() => {
     const onStats = () => setStatsVersion((v) => v + 1)
@@ -119,18 +169,18 @@ export const ProfileModal: React.FC = () => {
     e.target.value = ''
     if (!file) return
 
-    if (!ALLOWED_IMAGE_TYPES.has(file.type.toLowerCase())) {
+    if (!isLikelyImageFile(file)) {
       setFeedback({
         type: 'error',
-        text: 'Please choose a JPG, PNG, WebP, or GIF image file.',
+        text: 'Please choose an image file (JPG, PNG, WebP, or GIF).',
       })
       return
     }
 
-    if (file.size > MAX_UPLOAD_BYTES) {
+    if (file.size > MAX_RAW_UPLOAD_BYTES) {
       setFeedback({
         type: 'error',
-        text: 'Image must be 2 MB or smaller.',
+        text: 'Image file is too large (max 20 MB).',
       })
       return
     }
@@ -222,15 +272,15 @@ export const ProfileModal: React.FC = () => {
                 </div>
               )}
 
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                disabled={isProcessingImage}
+              <label
+                htmlFor="raiwave-avatar-file-input"
                 title={avatarDraft ? 'Change profile picture' : 'Upload profile picture'}
-                className="absolute bottom-0 right-0 w-8 h-8 rounded-full bg-[#8B5CF6] hover:bg-[#7C3AED] text-white border-2 border-[#0F111A] flex items-center justify-center shadow-lg transition-transform hover:scale-105 active:scale-95 cursor-pointer"
+                className={`absolute bottom-0 right-0 w-8 h-8 rounded-full bg-[#8B5CF6] hover:bg-[#7C3AED] text-white border-2 border-[#0F111A] flex items-center justify-center shadow-lg transition-transform hover:scale-105 active:scale-95 cursor-pointer ${
+                  isProcessingImage ? 'opacity-50 pointer-events-none' : ''
+                }`}
               >
                 <Camera className="w-3.5 h-3.5" />
-              </button>
+              </label>
             </div>
 
             <div>
@@ -243,20 +293,21 @@ export const ProfileModal: React.FC = () => {
             <div className="flex flex-wrap items-center justify-center gap-2">
               <input
                 ref={fileInputRef}
+                id="raiwave-avatar-file-input"
                 type="file"
-                accept="image/jpeg,image/png,image/webp,image/gif"
+                accept="image/*"
                 onChange={handleFileSelected}
                 data-testid="profile-avatar-input"
-                className="hidden"
+                className="sr-only"
               />
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                disabled={isProcessingImage}
-                className="px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-white/15 border border-white/10 text-xs font-semibold text-white transition-colors cursor-pointer"
+              <label
+                htmlFor="raiwave-avatar-file-input"
+                className={`px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-white/15 border border-white/10 text-xs font-semibold text-white transition-colors cursor-pointer ${
+                  isProcessingImage ? 'opacity-50 pointer-events-none' : ''
+                }`}
               >
                 {isProcessingImage ? 'Uploading...' : avatarDraft ? 'Change Photo' : 'Upload Photo'}
-              </button>
+              </label>
               {avatarDraft && (
                 <button
                   type="button"
@@ -269,7 +320,7 @@ export const ProfileModal: React.FC = () => {
                 </button>
               )}
             </div>
-            <p className="text-[10px] text-[#64748B]">JPG, PNG, WebP, or GIF • Max 2 MB</p>
+            <p className="text-[10px] text-[#64748B]">Any photo (JPG, PNG, WebP, GIF) • Auto-resized cleanly</p>
           </div>
 
           {/* Option 2: Display Name Edit & Save */}
