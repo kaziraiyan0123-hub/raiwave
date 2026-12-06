@@ -25,7 +25,7 @@ export const MainContent: React.FC = () => {
   return (
     <main
       ref={mainRef}
-      className="flex-1 overflow-y-auto overflow-x-hidden w-full bg-[#090D13] relative custom-scrollbar flex flex-col touch-pan-y overscroll-contain"
+      className="flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden w-full bg-[#090D13] relative custom-scrollbar flex flex-col touch-pan-y overscroll-contain"
     >
       {currentView === 'home' && <HomeView />}
       {currentView === 'explore' && <ExploreView />}

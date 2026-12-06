@@ -34,7 +34,7 @@ function MainAppShell() {
 
   // Full High-Fidelity Music Player Application Mode
   return (
-    <div className="flex flex-col h-screen w-screen overflow-hidden bg-[#0B0D13] text-[#F8FAFC] relative font-sans transition-colors duration-1000">
+    <div className="flex flex-col h-[100dvh] w-screen overflow-hidden bg-[#0B0D13] text-[#F8FAFC] relative font-sans transition-colors duration-1000">
       {/* Subtle Futuristic Ambient Lighting Wash (Dynamically reacts to album artwork) */}
       <div
         className="absolute top-0 left-1/4 w-[650px] h-[380px] rounded-full blur-[140px] pointer-events-none transition-all duration-1000 ease-out"
@@ -68,12 +68,12 @@ function MainAppShell() {
       <MobileTopBar />
 
       {/* Main Application Body */}
-      <div className="flex flex-1 overflow-hidden relative z-10">
+      <div className="flex flex-1 min-h-0 overflow-hidden relative z-10">
         {/* Desktop Left Sidebar (hidden on mobile) */}
         <Sidebar />
 
         {/* Central Workspace Container */}
-        <div className="flex-1 flex flex-col overflow-hidden bg-[#0B0D13] md:bg-[#12141D]/90 backdrop-blur-2xl md:rounded-3xl md:my-2 md:border md:border-white/5 relative shadow-2xl">
+        <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden bg-[#0B0D13] md:bg-[#12141D]/90 backdrop-blur-2xl md:rounded-3xl md:my-2 md:border md:border-white/5 relative shadow-2xl">
           <TopNav />
           <MainContent />
         </div>

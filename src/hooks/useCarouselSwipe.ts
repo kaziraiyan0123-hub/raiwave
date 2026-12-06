@@ -12,7 +12,8 @@ export function useCarouselSwipe() {
   const hasMovedRef = useRef<boolean>(false)
 
   const onPointerDown = useCallback((e: React.PointerEvent) => {
-    if (e.button !== 0 && e.pointerType === 'mouse') return
+    // Allow native browser/WebView momentum touch scrolling without JS interception
+    if (e.pointerType !== 'mouse' || e.button !== 0) return
     const el = containerRef.current
     if (!el) return
 
@@ -23,7 +24,7 @@ export function useCarouselSwipe() {
   }, [])
 
   const onPointerMove = useCallback((e: React.PointerEvent) => {
-    if (!isDraggingRef.current) return
+    if (e.pointerType !== 'mouse' || !isDraggingRef.current) return
     const el = containerRef.current
     if (!el) return
 

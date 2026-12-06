@@ -63,7 +63,23 @@ class YouTubeService {
   private isExplicitlyPaused = true
   private isTransitioning = false
   private timeInterval: number | null = null
+  private targetVolume = 85
   private boundTarget: string | HTMLElement = 'raiwave-youtube-player'
+
+  private applyTargetVolume(p: YTPlayerInstance | null = this.player) {
+    if (!p) return
+    try {
+      if (this.targetVolume <= 0) {
+        p.mute?.()
+        p.setVolume?.(0)
+      } else {
+        p.unMute?.()
+        p.setVolume?.(this.targetVolume)
+      }
+    } catch {
+      // ignore
+    }
+  }
 
   private onStateChangeCb: StateChangeCallback | null = null
   private onTimeUpdateCb: TimeUpdateCallback | null = null
@@ -123,20 +139,14 @@ class YouTubeService {
           onReady: (event) => {
             this.isReady = true
             this.startTimeTracker()
-            try {
-              event.target.unMute()
-              event.target.setVolume(100)
-            } catch {
-              // ignore
-            }
+            this.applyTargetVolume(event.target)
             if (this.pendingPlayOnReady && this.pendingVideoId) {
               const vid = this.pendingVideoId
               this.pendingVideoId = null
               this.pendingPlayOnReady = false
               event.target.loadVideoById(vid)
               try {
-                event.target.unMute()
-                event.target.setVolume(100)
+                this.applyTargetVolume(event.target)
                 event.target.playVideo()
               } catch {}
             } else if (this.pendingPlayOnReady && this.pendingSearchQuery) {
@@ -147,8 +157,7 @@ class YouTubeService {
                 if (vid) {
                   event.target.loadVideoById(vid)
                   try {
-                    event.target.unMute()
-                    event.target.setVolume(100)
+                    this.applyTargetVolume(event.target)
                     event.target.playVideo()
                   } catch {}
                 }
@@ -161,10 +170,7 @@ class YouTubeService {
             if (event.data === ps.PLAYING) {
               this.isExplicitlyPaused = false
               this.isTransitioning = false
-              try {
-                this.player?.unMute()
-                this.player?.setVolume(100)
-              } catch {}
+              this.applyTargetVolume()
               this.onStateChangeCb?.('playing')
             } else if (event.data === ps.PAUSED) {
               if (this.isExplicitlyPaused) {
@@ -173,14 +179,14 @@ class YouTubeService {
                 // If paused unexpectedly, notify state and attempt resume
                 this.onStateChangeCb?.('paused')
                 try {
-                  this.player?.unMute()
+                  this.applyTargetVolume()
                   this.player?.playVideo()
                 } catch {}
               }
             } else if (event.data === ps.CUED) {
               if (!this.isExplicitlyPaused) {
                 try {
-                  this.player?.unMute()
+                  this.applyTargetVolume()
                   this.player?.playVideo()
                 } catch {}
               }
@@ -245,12 +251,7 @@ class YouTubeService {
     this.isTransitioning = true
     if (this.player && this.isReady && typeof this.player.loadVideoById === 'function') {
       try {
-        if (typeof this.player.unMute === 'function') {
-          this.player.unMute()
-        }
-        if (typeof this.player.setVolume === 'function') {
-          this.player.setVolume(100)
-        }
+        this.applyTargetVolume()
         if (playImmediately) {
           this.player.loadVideoById(videoId)
           try {
@@ -284,12 +285,7 @@ class YouTubeService {
     this.isExplicitlyPaused = false
     if (this.player && this.isReady && typeof this.player.playVideo === 'function') {
       try {
-        if (typeof this.player.unMute === 'function') {
-          this.player.unMute()
-        }
-        if (typeof this.player.setVolume === 'function') {
-          this.player.setVolume(100)
-        }
+        this.applyTargetVolume()
         this.player.playVideo()
       } catch (err) {
         console.warn('Error playing YT player:', err)
@@ -321,16 +317,15 @@ class YouTubeService {
     }
   }
 
+  public getTargetVolume(): number {
+    return this.targetVolume
+  }
+
   public setVolume(vol0to1: number) {
-    if (this.player && this.isReady && typeof this.player.setVolume === 'function') {
-      try {
-        if (vol0to1 > 0 && typeof this.player.unMute === 'function') {
-          this.player.unMute()
-        }
-        this.player.setVolume(Math.round(vol0to1 * 100))
-      } catch (err) {
-        console.warn('Error setting volume on YT player:', err)
-      }
+    const clamped = Math.max(0, Math.min(1, Number.isFinite(vol0to1) ? vol0to1 : 0.85))
+    this.targetVolume = Math.round(clamped * 100)
+    if (this.player && this.isReady) {
+      this.applyTargetVolume()
     }
   }
 }

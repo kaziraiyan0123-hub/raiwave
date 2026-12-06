@@ -4,7 +4,13 @@ import { youtubeService } from '../services/youtubePlayer'
 import { parseMediaUrl } from '../utils/urlParser'
 import { searchGlobalMusic } from '../services/musicSearch'
 import { realtimeMusicService } from '../services/realtimeMusicService'
-import { fetchLiveLyrics } from '../services/lyricsService'
+import {
+  fetchLiveLyrics,
+  searchLyricsCandidates,
+  saveManualLyricsOverride,
+  clearLyricsCacheForTrack,
+  type LyricsSearchCandidate,
+} from '../services/lyricsService'
 import { offlineService, type TrackDownloadState } from '../services/offlineService'
 import { smartQueueService } from '../services/smartQueueService'
 import { listeningStatsService } from '../services/listeningStatsService'
@@ -127,7 +133,7 @@ interface PlayerContextType {
   eqSettings: EqSettings
   isHardwareEqSupported: boolean
   setEqEnabled: (enabled: boolean) => void
-  applyEqPreset: (preset: EqPresetId) => void
+  applyEqPreset: (preset: Exclude<EqPresetId, 'custom'>) => void
   setEqBandGain: (bandIndex: number, gainDb: number) => void
   sleepTimerMinutes: number | null
   sleepTimerRemainingSec: number | null
@@ -170,6 +176,10 @@ interface PlayerContextType {
   isLyricsSynced: boolean
   plainLyricsText: string | null
   isLoadingLyrics: boolean
+  matchedLyricsMeta: { title?: string; artist?: string; album?: string; source?: string } | null
+  refreshLyrics: () => void
+  searchManualLyrics: (query: string) => Promise<LyricsSearchCandidate[]>
+  applyManualLyrics: (candidate: LyricsSearchCandidate) => void
 
   // Offline Mode & Downloads
   offlineTrackIds: string[]
@@ -304,13 +314,20 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [isLyricsSynced, setIsLyricsSynced] = useState<boolean>(false)
   const [plainLyricsText, setPlainLyricsText] = useState<string | null>(null)
   const [isLoadingLyrics, setIsLoadingLyrics] = useState<boolean>(false)
+  const [matchedLyricsMeta, setMatchedLyricsMeta] = useState<{
+    title?: string
+    artist?: string
+    album?: string
+    source?: string
+  } | null>(null)
+  const [lyricsReloadNonce, setLyricsReloadNonce] = useState<number>(0)
 
   // Equalizer State (Web Audio BiquadFilterNode 5-Band EQ + Persistence)
   const [eqSettings, setEqSettings] = useState<EqSettings>(() => visualizerAudioService.getEqSettings())
   const setEqEnabled = (enabled: boolean) => {
     setEqSettings(visualizerAudioService.setEqEnabled(enabled))
   }
-  const applyEqPreset = (preset: EqPresetId) => {
+  const applyEqPreset = (preset: Exclude<EqPresetId, 'custom'>) => {
     setEqSettings(visualizerAudioService.applyEqPreset(preset))
   }
   const setEqBandGain = (bandIndex: number, gainDb: number) => {
@@ -428,8 +445,11 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (saved) {
         const parsed = JSON.parse(saved)
         if (!parsed.name && savedName) parsed.name = savedName
+        const LEGACY_STOCK_AVATAR =
+          'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=200&auto=format&fit=crop&q=80'
         return {
           ...parsed,
+          avatarUrl: parsed.avatarUrl === LEGACY_STOCK_AVATAR ? '' : parsed.avatarUrl || '',
           developerCredit: 'Created with passion by Raiyan.',
         }
       }
@@ -437,7 +457,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return {
       name: savedName,
       email: '',
-      avatarUrl: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=200&auto=format&fit=crop&q=80',
+      avatarUrl: '',
       developerCredit: 'Created with passion by Raiyan.',
       joinedDate: 'November 2026',
       recordings: [],
@@ -879,6 +899,8 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     const onPlay = () => {
       if (currentEngineRef.current === 'audio') {
+        visualizerAudioService.stopEqPreviewTone()
+        visualizerAudioService.resumeContext()
         setIsPlaying(true)
       }
     }
@@ -1199,19 +1221,26 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return () => window.clearInterval(interval)
   }, [isPlaying, sleepTimerEndsAt])
 
-  // Live Lyrics fetcher (LRCLIB synced LRC + plain lyrics; never generates fake lines)
+  // Live Lyrics fetcher (Scored LRCLIB synced LRC + plain lyrics; never generates fake lines)
   useEffect(() => {
     if (!currentTrack) {
       setLiveLyrics([])
       setIsLyricsSynced(false)
       setPlainLyricsText(null)
+      setMatchedLyricsMeta(null)
       return
     }
 
-    if (currentTrack.lyrics && currentTrack.lyrics.length > 0) {
+    if (currentTrack.lyrics && currentTrack.lyrics.length > 0 && lyricsReloadNonce === 0) {
       setLiveLyrics(currentTrack.lyrics)
       setIsLyricsSynced(true)
       setPlainLyricsText(null)
+      setMatchedLyricsMeta({
+        title: currentTrack.title,
+        artist: currentTrack.artist,
+        album: currentTrack.album,
+        source: 'embedded',
+      })
       return
     }
 
@@ -1220,13 +1249,30 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setLiveLyrics([])
     setIsLyricsSynced(false)
     setPlainLyricsText(null)
+    setMatchedLyricsMeta(null)
 
-    fetchLiveLyrics(currentTrack.title, currentTrack.artist, currentTrack.duration)
+    fetchLiveLyrics({
+      trackId: currentTrack.id,
+      title: currentTrack.title,
+      artist: currentTrack.artist,
+      album: currentTrack.album,
+      durationSec: currentTrack.duration,
+    })
       .then((res) => {
         if (isMounted) {
           setLiveLyrics(res.lines)
           setIsLyricsSynced(res.isSynced)
           setPlainLyricsText(res.plainText)
+          setMatchedLyricsMeta(
+            res.source === 'none'
+              ? null
+              : {
+                  title: res.matchedTitle || currentTrack.title,
+                  artist: res.matchedArtist || currentTrack.artist,
+                  album: res.matchedAlbum || currentTrack.album,
+                  source: res.source,
+                }
+          )
           setIsLoadingLyrics(false)
         }
       })
@@ -1237,7 +1283,32 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return () => {
       isMounted = false
     }
-  }, [currentTrack?.id])
+  }, [currentTrack?.id, lyricsReloadNonce])
+
+  const refreshLyrics = () => {
+    if (!currentTrack) return
+    clearLyricsCacheForTrack(currentTrack.title, currentTrack.artist, currentTrack.id)
+    setLyricsReloadNonce((n) => n + 1)
+  }
+
+  const searchManualLyrics = async (query: string): Promise<LyricsSearchCandidate[]> => {
+    return searchLyricsCandidates(query)
+  }
+
+  const applyManualLyrics = (candidate: LyricsSearchCandidate) => {
+    if (!currentTrack) return
+    saveManualLyricsOverride(currentTrack.id, candidate.result)
+    setLiveLyrics(candidate.result.lines)
+    setIsLyricsSynced(candidate.result.isSynced)
+    setPlainLyricsText(candidate.result.plainText)
+    setMatchedLyricsMeta({
+      title: candidate.title,
+      artist: candidate.artist,
+      album: candidate.album,
+      source: candidate.result.source,
+    })
+    showToast(`Pinned lyrics: ${candidate.title} • ${candidate.artist}`)
+  }
 
   // Smart suggestions updater
   useEffect(() => {
@@ -1295,10 +1366,21 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       youtubeService.pause()
 
       const audio = audioRef.current
+      if (
+        track.audioUrl.startsWith('https://raiwave-offline.local/') ||
+        track.audioUrl.startsWith('blob:') ||
+        track.audioUrl.startsWith('data:')
+      ) {
+        audio.crossOrigin = 'anonymous'
+      } else {
+        audio.removeAttribute('crossorigin')
+      }
       audio.src = track.audioUrl
       audio.currentTime = 0
 
       if (shouldPlay) {
+        visualizerAudioService.stopEqPreviewTone()
+        visualizerAudioService.resumeContext()
         audio.play().catch((err) => {
           console.warn('Audio play error, activating YouTube backup:', err)
           if (track.youtubeId) {
@@ -1380,9 +1462,20 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           currentEngineRef.current = 'audio'
           setActiveEngine('audio')
           youtubeService.pause()
+          if (
+            playableUrl.startsWith('https://raiwave-offline.local/') ||
+            playableUrl.startsWith('blob:') ||
+            playableUrl.startsWith('data:')
+          ) {
+            audioRef.current.crossOrigin = 'anonymous'
+          } else {
+            audioRef.current.removeAttribute('crossorigin')
+          }
           audioRef.current.src = playableUrl
           audioRef.current.currentTime = 0
           if (shouldPlay) {
+            visualizerAudioService.stopEqPreviewTone()
+            visualizerAudioService.resumeContext()
             audioRef.current.play().catch(() => {
               setIsPlaying(false)
               showToast(`Unable to play offline audio for "${track.title}".`)
@@ -1557,6 +1650,8 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     } else {
       lastPlayTimeRef.current = Date.now()
       if (currentEngineRef.current === 'audio' && audioRef.current) {
+        visualizerAudioService.stopEqPreviewTone()
+        visualizerAudioService.resumeContext()
         audioRef.current.play().catch(() => {
           if (currentTrack.youtubeId) {
             currentEngineRef.current = 'youtube'
@@ -1720,6 +1815,8 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (repeatModeRef.current === 'one') {
       seek(0)
       if (currentEngineRef.current === 'audio' && audioRef.current) {
+        visualizerAudioService.stopEqPreviewTone()
+        visualizerAudioService.resumeContext()
         audioRef.current.play().catch(() => {})
       } else {
         youtubeService.play()
@@ -2223,6 +2320,10 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         isLyricsSynced,
         plainLyricsText,
         isLoadingLyrics,
+        matchedLyricsMeta,
+        refreshLyrics,
+        searchManualLyrics,
+        applyManualLyrics,
         offlineTrackIds,
         downloadStates,
         saveOffline,

@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useMemo } from 'react'
-import { ArrowRight, Sparkles, Headphones } from 'lucide-react'
+import { ArrowRight, Sparkles, Headphones, UserCheck } from 'lucide-react'
 import { usePlayer } from '../context/PlayerContext'
 import { RaiwaveLogo } from './RaiwaveLogo'
 
 const NAME_STORAGE_KEY = 'raiwave_user_name'
+const PROFILE_STORAGE_KEY = 'raiwave_user_profile'
 const ONBOARDING_KEY = 'raiwave_onboarding_completed'
 const GREETING_COUNTER_KEY = 'raiwave_greeting_rotation'
 
@@ -54,6 +55,32 @@ function getNextRotationSeed(): number {
     return rotation
   } catch {
     return new Date().getMinutes()
+  }
+}
+
+function readStoredUserName(): string {
+  try {
+    const rawName = (localStorage.getItem(NAME_STORAGE_KEY) || '').trim()
+    if (rawName) return rawName
+    const rawProfile = localStorage.getItem(PROFILE_STORAGE_KEY)
+    if (rawProfile) {
+      const parsed = JSON.parse(rawProfile) as { name?: string }
+      if (parsed?.name && parsed.name.trim()) return parsed.name.trim()
+    }
+  } catch {
+    // Ignore storage read failures
+  }
+  return ''
+}
+
+function readHasCompletedOnboarding(): boolean {
+  try {
+    const done =
+      localStorage.getItem(ONBOARDING_KEY) === 'true' ||
+      localStorage.getItem('raiwave_welcomed') === 'true'
+    return done || Boolean(readStoredUserName())
+  } catch {
+    return false
   }
 }
 
@@ -148,30 +175,20 @@ function pickPersonalizedGreeting(name: string, rotation: number): { headline: s
 
 export const WelcomeScreen: React.FC = () => {
   const { userProfile, updateUserProfile, appMode } = usePlayer()
-  const [visible, setVisible] = useState<boolean>(() => appMode === 'player')
+
+  // Read saved onboarding state synchronously before first paint (zero flicker, zero premature auto-dismiss)
+  const [initialName] = useState<string>(() => readStoredUserName())
+  const [hasCompletedOnboarding, setHasCompletedOnboarding] = useState<boolean>(() => readHasCompletedOnboarding())
+  const [visible, setVisible] = useState<boolean>(true)
   const [isLeaving, setIsLeaving] = useState<boolean>(false)
   const [nameInput, setNameInput] = useState<string>('')
+  const [nameError, setNameError] = useState<string | null>(null)
   const [rotationSeed] = useState<number>(() => getNextRotationSeed())
 
-  const [hasCompletedOnboarding, setHasCompletedOnboarding] = useState<boolean>(() => {
-    try {
-      const done =
-        localStorage.getItem(ONBOARDING_KEY) === 'true' ||
-        localStorage.getItem('raiwave_welcomed') === 'true'
-      const existingName = (localStorage.getItem(NAME_STORAGE_KEY) || '').trim()
-      return done || Boolean(existingName)
-    } catch {
-      return false
-    }
-  })
-
   const effectiveName = useMemo(() => {
-    try {
-      return (userProfile.name || localStorage.getItem(NAME_STORAGE_KEY) || '').trim()
-    } catch {
-      return (userProfile.name || '').trim()
-    }
-  }, [userProfile.name])
+    const live = (userProfile.name || '').trim()
+    return live || initialName
+  }, [userProfile.name, initialName])
 
   const scene = OBSIDIAN_SCENES[rotationSeed % OBSIDIAN_SCENES.length]
 
@@ -181,26 +198,21 @@ export const WelcomeScreen: React.FC = () => {
 
   const dismissScreen = () => {
     if (isLeaving) return
+    if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur()
+    }
     setIsLeaving(true)
     window.setTimeout(() => {
       setVisible(false)
-    }, 280)
+    }, 240)
   }
 
-  // Returning user greeting transitions smoothly after 1.9s, or immediately on Enter/Escape/Space/Tap
+  // Wait strictly for explicit user Enter / Space key on desktop when returning
+  // Never auto-dismiss on any timer!
   useEffect(() => {
-    if (!visible || !hasCompletedOnboarding) return
-    const timer = window.setTimeout(() => {
-      dismissScreen()
-    }, 1900)
-    return () => window.clearTimeout(timer)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible, hasCompletedOnboarding])
-
-  useEffect(() => {
-    if (!visible || !hasCompletedOnboarding) return
+    if (!visible || appMode !== 'player' || !hasCompletedOnboarding) return
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Enter' || e.key === 'Escape' || e.key === ' ') {
+      if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault()
         dismissScreen()
       }
@@ -208,15 +220,20 @@ export const WelcomeScreen: React.FC = () => {
     window.addEventListener('keydown', handleKey)
     return () => window.removeEventListener('keydown', handleKey)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible, hasCompletedOnboarding])
+  }, [visible, appMode, hasCompletedOnboarding])
 
   if (!visible || appMode !== 'player') return null
 
-  const completeFirstRun = (chosenName: string) => {
+  const completeFirstRun = (chosenName: string, skip = false) => {
+    const trimmed = skip ? '' : chosenName.trim()
+    if (!skip && !trimmed) {
+      setNameError('Enter your name to personalize RAIWAVE, or tap Skip.')
+      return
+    }
+    setNameError(null)
     if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
       document.activeElement.blur()
     }
-    const trimmed = chosenName.trim()
     try {
       if (trimmed) {
         localStorage.setItem(NAME_STORAGE_KEY, trimmed)
@@ -230,16 +247,17 @@ export const WelcomeScreen: React.FC = () => {
       updateUserProfile({ name: trimmed })
     }
     setHasCompletedOnboarding(true)
-    window.setTimeout(() => dismissScreen(), 900)
+    dismissScreen()
   }
 
   return (
     <div
       id="raiwave-welcome-screen"
-      onClick={() => {
-        if (hasCompletedOnboarding) dismissScreen()
-      }}
-      className={`fixed inset-0 z-[70] flex flex-col items-center justify-between px-5 py-8 sm:py-12 select-none overflow-hidden transition-all duration-300 ${
+      data-testid="welcome-screen"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Welcome to RAIWAVE"
+      className={`fixed inset-0 z-[70] flex flex-col items-center justify-between px-5 py-8 sm:py-12 select-none overflow-hidden transition-all duration-200 ${
         isLeaving ? 'opacity-0 scale-[1.015] pointer-events-none' : 'opacity-100 scale-100'
       }`}
       style={{
@@ -261,11 +279,8 @@ export const WelcomeScreen: React.FC = () => {
       </div>
 
       {/* Main Center Stage */}
-      <div
-        className="relative z-10 w-full max-w-md flex flex-col items-center text-center my-auto py-6"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="mb-7 animate-in fade-in zoom-in-95 duration-500">
+      <div className="relative z-10 w-full max-w-md flex flex-col items-center text-center my-auto py-6">
+        <div className="mb-7 animate-in fade-in zoom-in-95 duration-300">
           <RaiwaveLogo size="xl" showText={true} />
         </div>
 
@@ -273,68 +288,97 @@ export const WelcomeScreen: React.FC = () => {
           <form
             onSubmit={(e) => {
               e.preventDefault()
-              completeFirstRun(nameInput)
+              completeFirstRun(nameInput, false)
             }}
-            className="w-full bg-[#0F111A]/90 backdrop-blur-xl border border-[#8B5CF6]/25 rounded-3xl p-5 sm:p-7 shadow-[0_24px_60px_-15px_rgba(0,0,0,0.85),0_0_45px_rgba(139,92,246,0.18)] animate-in fade-in slide-in-from-bottom-4 duration-400"
+            className="w-full bg-[#0F111A]/90 backdrop-blur-xl border border-[#8B5CF6]/25 rounded-3xl p-5 sm:p-7 shadow-[0_24px_60px_-15px_rgba(0,0,0,0.85),0_0_45px_rgba(139,92,246,0.18)]"
           >
             <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-widest text-[#A78BFA] mb-2">
               <Sparkles className="w-3.5 h-3.5 text-[#8B5CF6]" />
-              <span>Personal Soundstage</span>
+              <span>Welcome Listener</span>
             </div>
 
             <h1 className="text-xl sm:text-2xl font-bold text-white font-heading tracking-tight mb-2">
               What should we call you?
             </h1>
             <p className="text-xs sm:text-sm text-[#94A3B8] mb-5">
-              Personalize your welcome greeting and playlists. Stored locally — editable or skippable anytime.
+              Personalize your welcome greeting and profile. Saved only on this device.
             </p>
 
             <input
               type="text"
               value={nameInput}
-              onChange={(e) => setNameInput(e.target.value)}
-              placeholder="Enter your name..."
+              onChange={(e) => {
+                setNameInput(e.target.value)
+                if (nameError) setNameError(null)
+              }}
+              placeholder="Enter your preferred name..."
               autoFocus={typeof window !== 'undefined' ? window.innerWidth >= 768 : false}
-              maxLength={32}
-              className="w-full px-4 py-3.5 rounded-2xl bg-[#08090F] border border-white/15 focus:border-[#8B5CF6] focus:outline-none text-white placeholder-white/35 text-sm sm:text-base font-medium transition-colors mb-4"
+              maxLength={40}
+              className="w-full px-4 py-3.5 rounded-2xl bg-[#08090F] border border-white/15 focus:border-[#8B5CF6] focus:outline-none text-white placeholder-white/35 text-sm sm:text-base font-medium transition-colors mb-2"
             />
 
-            <div className="flex items-center gap-3">
+            {nameError && (
+              <p className="text-xs text-rose-400 text-left mb-3 px-1">{nameError}</p>
+            )}
+
+            <div className="flex items-center gap-3 mt-3">
               <button
                 type="submit"
-                className="flex-1 py-3 px-5 rounded-2xl bg-gradient-to-r from-[#8B5CF6] to-[#6366F1] hover:opacity-95 text-white font-semibold text-sm flex items-center justify-center gap-2 shadow-lg shadow-purple-900/40 transition-all active:scale-95 cursor-pointer"
+                data-testid="welcome-continue-btn"
+                className="flex-1 py-3.5 px-5 rounded-2xl bg-gradient-to-r from-[#8B5CF6] to-[#6366F1] hover:opacity-95 text-white font-semibold text-sm flex items-center justify-center gap-2 shadow-lg shadow-purple-900/40 transition-all active:scale-95 cursor-pointer"
               >
                 <span>Continue</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
               <button
                 type="button"
-                onClick={() => completeFirstRun('')}
-                className="py-3 px-5 rounded-2xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-white/75 hover:text-white font-medium text-sm transition-colors cursor-pointer"
+                data-testid="welcome-skip-btn"
+                onClick={() => completeFirstRun('', true)}
+                className="py-3.5 px-5 rounded-2xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-white/80 hover:text-white font-medium text-sm transition-colors cursor-pointer"
               >
                 Skip
               </button>
             </div>
           </form>
         ) : (
-          <div className="w-full space-y-4 animate-in fade-in slide-in-from-bottom-3 duration-500 px-2">
-            <h1 className="text-2xl sm:text-4xl font-bold text-white font-heading tracking-tight leading-tight">
-              {greeting.headline}
-            </h1>
-            <p className="text-sm sm:text-base text-[#CBD5E1]/80 max-w-sm mx-auto leading-relaxed">
-              {greeting.subline}
-            </p>
+          <div className="w-full space-y-5 px-2">
+            {userProfile.avatarUrl && (
+              <div className="flex justify-center">
+                <img
+                  src={userProfile.avatarUrl}
+                  alt={effectiveName || 'Listener'}
+                  className="w-16 h-16 rounded-full object-cover border-2 border-[#8B5CF6]/60 shadow-xl"
+                />
+              </div>
+            )}
 
-            <div className="pt-4 flex flex-col items-center gap-2.5">
+            <div className="space-y-2.5">
+              {effectiveName && (
+                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#8B5CF6]/15 border border-[#8B5CF6]/30 text-[11px] font-semibold text-[#C4B5FD]">
+                  <UserCheck className="w-3.5 h-3.5" />
+                  <span>{effectiveName}</span>
+                </div>
+              )}
+              <h1 className="text-2xl sm:text-4xl font-bold text-white font-heading tracking-tight leading-tight">
+                {greeting.headline}
+              </h1>
+              <p className="text-sm sm:text-base text-[#CBD5E1]/85 max-w-sm mx-auto leading-relaxed">
+                {greeting.subline}
+              </p>
+            </div>
+
+            <div className="pt-3 flex flex-col items-center gap-3">
               <button
                 type="button"
+                data-testid="welcome-enter-btn"
                 onClick={dismissScreen}
-                className="inline-flex items-center gap-2 px-6 py-2.5 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-xs sm:text-sm font-semibold text-white transition-all active:scale-95 cursor-pointer"
+                autoFocus
+                className="w-full max-w-[260px] inline-flex items-center justify-center gap-2 px-7 py-3.5 rounded-2xl bg-gradient-to-r from-[#8B5CF6] to-[#6366F1] hover:opacity-95 text-white text-sm font-bold shadow-xl shadow-purple-900/40 transition-all active:scale-95 cursor-pointer"
               >
-                <span>Enter Player</span>
-                <ArrowRight className="w-3.5 h-3.5 text-[#A78BFA]" />
+                <span>Continue to Player</span>
+                <ArrowRight className="w-4 h-4" />
               </button>
-              <p className="text-[10px] font-mono tracking-[0.22em] text-white/45 uppercase">
+              <p className="hidden md:block text-[10px] font-mono tracking-[0.22em] text-white/50 uppercase">
                 PRESS ENTER TO ENTER RAIWAVE
               </p>
             </div>
@@ -344,9 +388,7 @@ export const WelcomeScreen: React.FC = () => {
 
       {/* Subtle Developer Credit strictly separate from personal greeting */}
       <div className="relative z-10 text-center">
-        <p className="text-[11px] font-medium tracking-wide text-white/40">
-          Created by Raiyan.
-        </p>
+        <p className="text-[11px] font-medium tracking-wide text-white/40">Created by Raiyan.</p>
       </div>
     </div>
   )

@@ -191,7 +191,7 @@ export const HomeView: React.FC = () => {
   const currentProgressPercent = duration > 0 ? (currentTime / duration) * 100 : 0
 
   return (
-    <div className="px-4 py-4 sm:p-6 lg:p-8 space-y-6 sm:space-y-8 select-none pb-40 md:pb-24 max-w-7xl mx-auto w-full">
+    <div className="px-4 py-4 sm:p-6 lg:p-8 space-y-6 sm:space-y-8 select-none pb-44 md:pb-24 max-w-7xl mx-auto w-full min-w-0">
       {/* =========================================================================
           1. GREETING & CATEGORY PILLS BAR
          ========================================================================= */}

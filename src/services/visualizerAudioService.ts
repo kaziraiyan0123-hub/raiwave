@@ -1,8 +1,15 @@
-// Advanced Music Visualizer & 5-Band Web Audio Equalizer Service
-// Connects HTMLAudioElement through a 5-band BiquadFilterNode chain into AnalyserNode
-// for real-time audio shaping and FFT visualization, with rhythmic fallback for YouTube iframes.
+// Web Audio 5-Band Equalizer, Anti-Clipping Limiter & FFT Visualizer Service
+// Chains HTMLAudioElement -> PreGain -> 5 BiquadFilterNodes -> DynamicsCompressorNode -> AnalyserNode -> Destination
 
-export type EqPresetId = 'flat' | 'bass' | 'vocal' | 'night' | 'acoustic'
+export type EqPresetId =
+  | 'flat'
+  | 'pop'
+  | 'rock'
+  | 'jazz'
+  | 'classical'
+  | 'bass'
+  | 'vocal'
+  | 'custom'
 
 export interface EqBand {
   frequency: number
@@ -24,12 +31,17 @@ export const EQ_BAND_FREQUENCIES: Array<{ frequency: number; label: string }> = 
   { frequency: 12000, label: '12kHz' },
 ]
 
-export const EQ_PRESETS: Record<EqPresetId, { label: string; gainsDb: [number, number, number, number, number] }> = {
-  flat: { label: 'Studio Flat', gainsDb: [0, 0, 0, 0, 0] },
-  bass: { label: 'Deep Obsidian Bass', gainsDb: [6, 4, 0, 1, 2] },
-  vocal: { label: 'Crystal Vocals', gainsDb: [-2, 1, 4, 5, 2] },
-  night: { label: 'Late Night Warmth', gainsDb: [3, 2, -1, 1, -2] },
-  acoustic: { label: 'Acoustic Stage', gainsDb: [2, 1, 2, 3, 4] },
+export const EQ_PRESETS: Record<
+  Exclude<EqPresetId, 'custom'>,
+  { label: string; gainsDb: [number, number, number, number, number] }
+> = {
+  flat: { label: 'Normal', gainsDb: [0, 0, 0, 0, 0] },
+  pop: { label: 'Pop', gainsDb: [2, 1, 0, 2, 4] },
+  rock: { label: 'Rock', gainsDb: [4, 2, -1, 3, 4] },
+  jazz: { label: 'Jazz', gainsDb: [3, 2, 1, 2, 3] },
+  classical: { label: 'Classical', gainsDb: [2, 0, -1, 2, 4] },
+  bass: { label: 'Deep Bass', gainsDb: [6, 4, 0, 1, 2] },
+  vocal: { label: 'Vocal', gainsDb: [-2, 1, 4, 5, 2] },
 }
 
 const EQ_STORAGE_KEY = 'raiwave_eq_v1'
@@ -41,9 +53,12 @@ function readStoredEq(): EqSettings {
     if (raw) {
       const parsed = JSON.parse(raw)
       if (Array.isArray(parsed.gainsDb) && parsed.gainsDb.length === 5) {
+        const presetVal = parsed.preset
+        const validPreset: EqPresetId =
+          presetVal === 'custom' || presetVal in EQ_PRESETS ? (presetVal as EqPresetId) : 'flat'
         return {
-          enabled: Boolean(parsed.enabled),
-          preset: parsed.preset in EQ_PRESETS ? (parsed.preset as EqPresetId) : 'flat',
+          enabled: parsed.enabled !== false,
+          preset: validPreset,
           gainsDb: parsed.gainsDb.map((v: unknown) => Math.max(-12, Math.min(12, Number(v) || 0))) as [
             number,
             number,
@@ -63,6 +78,8 @@ function readStoredEq(): EqSettings {
 class VisualizerAudioService {
   private audioContext: AudioContext | null = null
   private analyser: AnalyserNode | null = null
+  private preGain: GainNode | null = null
+  private compressor: DynamicsCompressorNode | null = null
   private mediaSource: MediaElementAudioSourceNode | null = null
   private eqFilters: BiquadFilterNode[] = []
   private eqSettings: EqSettings = readStoredEq()
@@ -74,6 +91,9 @@ class VisualizerAudioService {
   private beatPhase = 0
   private bassKick = 0
 
+  // Preview tone oscillators for interactive EQ sound testing
+  private previewNodes: { gain: GainNode; oscs: OscillatorNode[] } | null = null
+
   constructor() {
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', () => {
@@ -82,29 +102,23 @@ class VisualizerAudioService {
     }
   }
 
-  /**
-   * Safely attach an HTMLAudioElement through a 5-band BiquadFilterNode EQ chain to AnalyserNode.
-   * Only calls createMediaElementSource once per element to satisfy Web Audio specifications.
-   */
-  public attachAudioElement(audio: HTMLAudioElement): void {
-    if (typeof window === 'undefined') return
-    if (this.isConnectedToElement || !audio) return
+  private ensureAudioGraphNodes(): AudioContext | null {
+    if (typeof window === 'undefined') return null
+    const AudioCtxClass =
+      window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
+    if (!AudioCtxClass) return null
 
-    try {
-      const AudioCtxClass =
-        window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
-      if (!AudioCtxClass) return
-
+    if (!this.audioContext) {
       this.audioContext = new AudioCtxClass()
-      this.analyser = this.audioContext.createAnalyser()
-      this.analyser.fftSize = 128 // 64 frequency bins for optimal visual fidelity & 60fps performance
-      this.analyser.smoothingTimeConstant = 0.82
+    }
+    const ctx = this.audioContext
 
-      this.mediaSource = this.audioContext.createMediaElementSource(audio)
+    if (!this.preGain || !this.compressor || !this.analyser || this.eqFilters.length !== 5) {
+      this.preGain = ctx.createGain()
+      this.preGain.gain.value = 1
 
-      // Build 5-band EQ filter graph: lowshelf -> 3 peaking -> highshelf
       this.eqFilters = EQ_BAND_FREQUENCIES.map((band, idx) => {
-        const filter = this.audioContext!.createBiquadFilter()
+        const filter = ctx.createBiquadFilter()
         filter.type = idx === 0 ? 'lowshelf' : idx === EQ_BAND_FREQUENCIES.length - 1 ? 'highshelf' : 'peaking'
         filter.frequency.value = band.frequency
         filter.Q.value = idx === 0 || idx === EQ_BAND_FREQUENCIES.length - 1 ? 0.7 : 1.15
@@ -112,18 +126,46 @@ class VisualizerAudioService {
         return filter
       })
 
-      let prevNode: AudioNode = this.mediaSource
+      // Soft anti-clipping limiter keeps amplified peaks clean without volume pumping
+      this.compressor = ctx.createDynamicsCompressor()
+      this.compressor.threshold.value = -2
+      this.compressor.knee.value = 6
+      this.compressor.ratio.value = 12
+      this.compressor.attack.value = 0.003
+      this.compressor.release.value = 0.15
+
+      this.analyser = ctx.createAnalyser()
+      this.analyser.fftSize = 128
+      this.analyser.smoothingTimeConstant = 0.8
+
+      let prevNode: AudioNode = this.preGain
       for (const filter of this.eqFilters) {
         prevNode.connect(filter)
         prevNode = filter
       }
-      prevNode.connect(this.analyser)
-      this.analyser.connect(this.audioContext.destination)
+      prevNode.connect(this.compressor)
+      this.compressor.connect(this.analyser)
+      this.analyser.connect(ctx.destination)
+      this.applyEqToNodes()
+    }
+
+    return ctx
+  }
+
+  /**
+   * Safely attach an HTMLAudioElement through the 5-band EQ + anti-clipping graph.
+   * Only calls createMediaElementSource once per element to satisfy Web Audio rules.
+   */
+  public attachAudioElement(audio: HTMLAudioElement): void {
+    if (typeof window === 'undefined' || !audio || this.isConnectedToElement) return
+    try {
+      const ctx = this.ensureAudioGraphNodes()
+      if (!ctx || !this.preGain) return
+      this.mediaSource = ctx.createMediaElementSource(audio)
+      this.mediaSource.connect(this.preGain)
       this.isConnectedToElement = true
     } catch {
-      // Cross-origin or Web Audio failure falls back cleanly
       this.isConnectedToElement = false
-      this.eqFilters = []
     }
   }
 
@@ -138,9 +180,19 @@ class VisualizerAudioService {
     return this.isConnectedToElement && this.eqFilters.length === 5
   }
 
+  public getBandGains(): number[] {
+    return this.eqFilters.map((f) => f.gain.value)
+  }
+
   private applyEqToNodes(): void {
-    if (this.eqFilters.length !== 5 || !this.audioContext) return
+    if (this.eqFilters.length !== 5 || !this.audioContext || !this.preGain) return
     const now = this.audioContext.currentTime
+
+    // Calculate subtle headroom attenuation proportional to max positive boost to prevent distortion
+    const maxBoost = this.eqSettings.enabled ? Math.max(0, ...this.eqSettings.gainsDb) : 0
+    const linearTrim = maxBoost > 0 ? Math.pow(10, -(maxBoost * 0.45) / 20) : 1
+    this.preGain.gain.setTargetAtTime(linearTrim, now, 0.025)
+
     this.eqFilters.forEach((filter, idx) => {
       const targetGain = this.eqSettings.enabled ? this.eqSettings.gainsDb[idx] : 0
       filter.gain.setTargetAtTime(targetGain, now, 0.025)
@@ -159,13 +211,17 @@ class VisualizerAudioService {
   }
 
   public setEqEnabled(enabled: boolean): EqSettings {
+    this.ensureAudioGraphNodes()
+    this.resumeContext()
     this.eqSettings = { ...this.eqSettings, enabled }
     this.applyEqToNodes()
     this.persistEq()
     return this.getEqSettings()
   }
 
-  public applyEqPreset(preset: EqPresetId): EqSettings {
+  public applyEqPreset(preset: Exclude<EqPresetId, 'custom'>): EqSettings {
+    this.ensureAudioGraphNodes()
+    this.resumeContext()
     const def = EQ_PRESETS[preset] || EQ_PRESETS.flat
     this.eqSettings = {
       enabled: true,
@@ -179,16 +235,83 @@ class VisualizerAudioService {
 
   public setEqBandGain(index: number, gainDb: number): EqSettings {
     if (index < 0 || index > 4) return this.getEqSettings()
+    this.ensureAudioGraphNodes()
+    this.resumeContext()
     const nextGains = [...this.eqSettings.gainsDb] as [number, number, number, number, number]
     nextGains[index] = Math.max(-12, Math.min(12, Math.round(gainDb * 2) / 2))
+
+    // Detect if slider position matches a known preset or custom
+    const matchedPreset = (Object.keys(EQ_PRESETS) as Array<Exclude<EqPresetId, 'custom'>>).find((k) =>
+      EQ_PRESETS[k].gainsDb.every((g, i) => g === nextGains[i])
+    )
+
     this.eqSettings = {
       enabled: true,
-      preset: 'flat',
+      preset: matchedPreset || 'custom',
       gainsDb: nextGains,
     }
     this.applyEqToNodes()
     this.persistEq()
     return this.getEqSettings()
+  }
+
+  /**
+   * Starts or stops a warm multi-harmonic preview synth routed strictly through the 5-band EQ chain
+   * so listeners can hear every frequency band and preset change live.
+   */
+  public startEqPreviewTone(): boolean {
+    const ctx = this.ensureAudioGraphNodes()
+    if (!ctx || !this.preGain) return false
+    this.resumeContext()
+    this.stopEqPreviewTone()
+
+    const masterToneGain = ctx.createGain()
+    masterToneGain.gain.setValueAtTime(0.001, ctx.currentTime)
+    masterToneGain.gain.exponentialRampToValueAtTime(0.22, ctx.currentTime + 0.08)
+    masterToneGain.connect(this.preGain)
+
+    // Balanced multi-band harmonics spanning bass (65Hz), mid (262Hz/900Hz), and high (3.5kHz/8kHz)
+    const freqs: Array<{ hz: number; type: OscillatorType; amp: number }> = [
+      { hz: 65.41, type: 'sine', amp: 0.45 },
+      { hz: 220, type: 'triangle', amp: 0.28 },
+      { hz: 920, type: 'sine', amp: 0.16 },
+      { hz: 3500, type: 'sine', amp: 0.1 },
+      { hz: 9500, type: 'sine', amp: 0.08 },
+    ]
+
+    const oscs: OscillatorNode[] = freqs.map(({ hz, type, amp }) => {
+      const g = ctx.createGain()
+      g.gain.value = amp
+      const osc = ctx.createOscillator()
+      osc.type = type
+      osc.frequency.value = hz
+      osc.connect(g)
+      g.connect(masterToneGain)
+      osc.start()
+      return osc
+    })
+
+    this.previewNodes = { gain: masterToneGain, oscs }
+    return true
+  }
+
+  public stopEqPreviewTone(): void {
+    if (!this.previewNodes) return
+    const { gain, oscs } = this.previewNodes
+    this.previewNodes = null
+    for (const osc of oscs) {
+      try {
+        osc.stop()
+        osc.disconnect()
+      } catch {}
+    }
+    try {
+      gain.disconnect()
+    } catch {}
+  }
+
+  public isPreviewTonePlaying(): boolean {
+    return this.previewNodes !== null
   }
 
   /**
@@ -200,18 +323,10 @@ class VisualizerAudioService {
     }
   }
 
-  /**
-   * Check if current tab is active and visible.
-   */
   public isInactive(): boolean {
     return !this.isTabVisible
   }
 
-  /**
-   * Retrieves real-time frequency and waveform arrays.
-   * If real Web Audio API is connected and producing signal, returns hardware FFT bytes.
-   * Otherwise, provides rhythmic acoustic spectrum driven by playback timing.
-   */
   public getAudioData(
     isPlaying: boolean,
     currentTime: number,
@@ -225,23 +340,11 @@ class VisualizerAudioService {
     midEnergy: number
     trebleEnergy: number
   } {
-    if (!isPlaying || volume <= 0) {
-      for (let i = 0; i < 64; i++) {
-        this.frequencyBuffer[i] = Math.max(0, Math.floor(this.frequencyBuffer[i] * 0.88))
-        this.waveformBuffer[i] = 128
-      }
-      this.bassKick = Math.max(0, this.bassKick * 0.85)
-      return {
-        frequency: this.frequencyBuffer,
-        waveform: this.waveformBuffer,
-        isHardwareFFT: this.isConnectedToElement && activeEngine === 'audio',
-        bassKick: this.bassKick,
-        midEnergy: 0,
-        trebleEnergy: 0,
-      }
-    }
+    const hardwareSourceRunning =
+      (this.isConnectedToElement && activeEngine === 'audio' && isPlaying && volume > 0) ||
+      this.isPreviewTonePlaying()
 
-    if (this.isConnectedToElement && this.analyser && activeEngine === 'audio') {
+    if (hardwareSourceRunning && this.analyser) {
       this.resumeContext()
       const testBuffer = new Uint8Array(64)
       ;(this.analyser as unknown as { getByteFrequencyData: (arr: Uint8Array) => void }).getByteFrequencyData(
@@ -279,6 +382,22 @@ class VisualizerAudioService {
       }
     }
 
+    if (!isPlaying || volume <= 0) {
+      for (let i = 0; i < 64; i++) {
+        this.frequencyBuffer[i] = Math.max(0, Math.floor(this.frequencyBuffer[i] * 0.88))
+        this.waveformBuffer[i] = 128
+      }
+      this.bassKick = Math.max(0, this.bassKick * 0.85)
+      return {
+        frequency: this.frequencyBuffer,
+        waveform: this.waveformBuffer,
+        isHardwareFFT: false,
+        bassKick: this.bassKick,
+        midEnergy: 0,
+        trebleEnergy: 0,
+      }
+    }
+
     const now = performance.now() / 1000
     const dt = this.lastTime > 0 ? Math.min(now - this.lastTime, 0.1) : 0.016
     this.lastTime = now
@@ -301,7 +420,6 @@ class VisualizerAudioService {
       const trebleSparkle = (Math.sin(currentTime * 12 + i * 1.5) * 0.5 + 0.5) * 45 * (1 - harmonic * 0.5)
 
       const targetVal = Math.min(255, Math.max(8, (subBassWeight + midWave + trebleSparkle) * volFactor))
-
       this.frequencyBuffer[i] = Math.round(this.frequencyBuffer[i] * 0.7 + targetVal * 0.3)
 
       if (i >= 4 && i <= 24) midSum += this.frequencyBuffer[i]

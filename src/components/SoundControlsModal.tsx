@@ -1,7 +1,8 @@
-import React from 'react'
-import { Sliders, Moon, RotateCcw, Power, X, Info } from 'lucide-react'
+import React, { useState, useEffect } from 'react'
+import { Sliders, Moon, RotateCcw, Power, X, Info, Volume2, Square, CheckCircle2 } from 'lucide-react'
 import { usePlayer } from '../context/PlayerContext'
 import {
+  visualizerAudioService,
   EQ_BAND_FREQUENCIES,
   EQ_PRESETS,
   type EqPresetId,
@@ -23,6 +24,7 @@ function formatCountdown(secs: number): string {
 export const SoundControlsModal: React.FC<SoundControlsModalProps> = ({ isOpen, onClose }) => {
   const {
     activeEngine,
+    currentTrack,
     eqSettings,
     setEqEnabled,
     applyEqPreset,
@@ -32,15 +34,40 @@ export const SoundControlsModal: React.FC<SoundControlsModalProps> = ({ isOpen, 
     setSleepTimer,
   } = usePlayer()
 
+  const [isPreviewPlaying, setIsPreviewPlaying] = useState(false)
+
+  useEffect(() => {
+    if (!isOpen) {
+      visualizerAudioService.stopEqPreviewTone()
+      setIsPreviewPlaying(false)
+    }
+    return () => {
+      visualizerAudioService.stopEqPreviewTone()
+    }
+  }, [isOpen])
+
   if (!isOpen) return null
+
+  const togglePreviewTone = () => {
+    if (isPreviewPlaying) {
+      visualizerAudioService.stopEqPreviewTone()
+      setIsPreviewPlaying(false)
+    } else {
+      const ok = visualizerAudioService.startEqPreviewTone()
+      setIsPreviewPlaying(ok)
+    }
+  }
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Sound Stage & Sleep Timer"
       className="fixed inset-0 z-[90] bg-black/75 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-lg bg-[#0F111A] border border-white/10 rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 shadow-2xl space-y-6 max-h-[90vh] overflow-y-auto no-scrollbar"
+        className="w-full max-w-lg bg-[#0F111A] border border-white/10 rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 shadow-2xl space-y-6 max-h-[90vh] overflow-y-auto no-scrollbar touch-pan-y overscroll-contain"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -65,20 +92,42 @@ export const SoundControlsModal: React.FC<SoundControlsModalProps> = ({ isOpen, 
 
         {/* Equalizer Section */}
         <div className="space-y-4">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
             <div>
-              <p className="text-xs font-bold uppercase tracking-wider text-white/90">5-Band Equalizer</p>
-              <p className="text-[11px] text-[#94A3B8]">Shape bass, vocals, and high-frequency sparkle</p>
+              <div className="flex items-center gap-2">
+                <p className="text-xs font-bold uppercase tracking-wider text-white/90">5-Band Equalizer</p>
+                {eqSettings.preset === 'custom' && (
+                  <span className="px-2 py-0.5 rounded-full bg-[#8B5CF6]/20 text-[10px] font-bold text-[#C4B5FD]">
+                    Custom
+                  </span>
+                )}
+              </div>
+              <p className="text-[11px] text-[#94A3B8]">Shape bass, midrange, and treble with anti-clipping limiter</p>
             </div>
             <div className="flex items-center gap-2">
               <button
+                type="button"
+                onClick={togglePreviewTone}
+                className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition-all cursor-pointer ${
+                  isPreviewPlaying
+                    ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300'
+                    : 'bg-white/5 hover:bg-white/10 border-white/10 text-[#CBD5E1]'
+                }`}
+                title="Play or stop a multi-frequency audio preview through the EQ filters"
+              >
+                {isPreviewPlaying ? <Square className="w-3 h-3" /> : <Volume2 className="w-3 h-3" />}
+                <span>{isPreviewPlaying ? 'Stop Test' : 'Test EQ'}</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => applyEqPreset('flat')}
                 className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-[11px] font-semibold text-[#CBD5E1] cursor-pointer"
-                title="Reset EQ to Studio Flat"
+                title="Reset EQ to Normal (Flat)"
               >
                 <RotateCcw className="w-3 h-3" /> Reset
               </button>
               <button
+                type="button"
                 onClick={() => setEqEnabled(!eqSettings.enabled)}
                 className={`flex items-center gap-1 px-3 py-1.5 rounded-lg text-[11px] font-bold border transition-all cursor-pointer ${
                   eqSettings.enabled
@@ -91,26 +140,32 @@ export const SoundControlsModal: React.FC<SoundControlsModalProps> = ({ isOpen, 
             </div>
           </div>
 
-          {activeEngine === 'youtube' && (
+          {currentTrack && activeEngine === 'audio' ? (
+            <div className="flex items-center gap-2 rounded-xl bg-emerald-500/10 border border-emerald-500/25 px-3 py-2 text-[11px] text-emerald-300">
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span>Hardware Web Audio EQ is actively shaping this track cleanly.</span>
+            </div>
+          ) : activeEngine === 'youtube' && !isPreviewPlaying ? (
             <div className="flex items-start gap-2 rounded-xl bg-amber-500/10 border border-amber-500/20 px-3 py-2 text-[11px] text-amber-200/90">
               <Info className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
               <span>
-                YouTube stream audio plays inside a cross-origin frame and bypasses Web Audio filters. Your EQ curve automatically applies to offline/HTML5 audio tracks.
+                YouTube stream audio plays inside a cross-origin browser frame where Web Audio equalization is restricted by browser security. Offline Vault / local audio tracks (or <strong>Test EQ</strong>) are equalized directly.
               </span>
             </div>
-          )}
+          ) : null}
 
           {/* Presets */}
           <div className="flex flex-wrap gap-1.5">
-            {(Object.keys(EQ_PRESETS) as EqPresetId[]).map((presetKey) => {
+            {(Object.keys(EQ_PRESETS) as Array<Exclude<EqPresetId, 'custom'>>).map((presetKey) => {
               const isSelected = eqSettings.preset === presetKey
               return (
                 <button
                   key={presetKey}
+                  type="button"
                   onClick={() => applyEqPreset(presetKey)}
                   className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition-all cursor-pointer ${
                     isSelected
-                      ? 'bg-[#8B5CF6]/20 border-[#8B5CF6]/50 text-[#A78BFA]'
+                      ? 'bg-[#8B5CF6]/25 border-[#8B5CF6]/60 text-[#C4B5FD]'
                       : 'bg-[#161926] border-white/10 text-[#94A3B8] hover:text-white'
                   }`}
                 >
@@ -166,6 +221,7 @@ export const SoundControlsModal: React.FC<SoundControlsModalProps> = ({ isOpen, 
 
           <div className="flex flex-wrap gap-2">
             <button
+              type="button"
               onClick={() => setSleepTimer(null)}
               className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition-all cursor-pointer ${
                 sleepTimerMinutes === null
@@ -178,6 +234,7 @@ export const SoundControlsModal: React.FC<SoundControlsModalProps> = ({ isOpen, 
             {SLEEP_OPTIONS.map((mins) => (
               <button
                 key={mins}
+                type="button"
                 onClick={() => setSleepTimer(mins)}
                 className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition-all cursor-pointer ${
                   sleepTimerMinutes === mins

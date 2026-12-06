@@ -17,6 +17,7 @@ import {
   Sparkles,
   Activity,
   Sliders,
+  RefreshCw,
 } from 'lucide-react'
 import { usePlayer } from '../../context/PlayerContext'
 import { SoundControlsModal } from '../SoundControlsModal'
@@ -46,6 +47,7 @@ export const MobileFullPlayer: React.FC = () => {
     isLyricsSynced,
     plainLyricsText,
     isLoadingLyrics,
+    refreshLyrics,
     saveOffline,
     cancelDownload,
     downloadStates,
@@ -98,7 +100,7 @@ export const MobileFullPlayer: React.FC = () => {
   const downloaded = isOffline(currentTrack.id)
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#08090F] select-none overflow-y-auto no-scrollbar transition-transform duration-300">
+    <div className="fixed inset-0 z-50 bg-[#08090F] select-none overflow-y-auto no-scrollbar touch-pan-y overscroll-contain transition-transform duration-300">
       <div className="w-full max-w-md mx-auto min-h-full flex flex-col justify-between p-6 relative">
         {/* Dynamic Ambient Glow Background */}
         <div
@@ -218,19 +220,41 @@ export const MobileFullPlayer: React.FC = () => {
           ) : (
             <div
               ref={lyricsContainerRef}
-              className="w-full max-w-sm h-80 overflow-y-auto no-scrollbar space-y-3 text-center px-4 py-5 rounded-3xl bg-[#0F111A]/85 backdrop-blur-xl border border-white/10"
+              className="w-full max-w-sm h-80 overflow-y-auto no-scrollbar touch-pan-y overscroll-contain space-y-3 text-center px-4 py-5 rounded-3xl bg-[#0F111A]/85 backdrop-blur-xl border border-white/10"
             >
-              <div className="flex items-center justify-between border-b border-white/10 pb-2 mb-3">
+              <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-2 mb-3">
                 <span className="text-[11px] font-bold text-[#A78BFA] font-heading flex items-center gap-1.5">
                   <Mic2 className="w-3.5 h-3.5" />
                   <span>{isSyncedMode ? 'SYNCED LYRICS' : 'LYRICS SHEET'}</span>
                 </span>
-                <button
-                  onClick={() => setShowInlineLyrics(false)}
-                  className="text-[11px] text-[#94A3B8] hover:text-white cursor-pointer"
-                >
-                  Show Art
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={refreshLyrics}
+                    disabled={isLoadingLyrics}
+                    className="text-[11px] text-[#94A3B8] hover:text-white inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                    title="Refresh lyrics"
+                  >
+                    <RefreshCw className={`w-3 h-3 ${isLoadingLyrics ? 'animate-spin' : ''}`} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsMobilePlayerOpen(false)
+                      navigateTo('lyrics')
+                    }}
+                    className="text-[11px] text-[#A78BFA] hover:text-white cursor-pointer font-semibold"
+                  >
+                    Fix / Full
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowInlineLyrics(false)}
+                    className="text-[11px] text-[#94A3B8] hover:text-white cursor-pointer"
+                  >
+                    Art
+                  </button>
+                </div>
               </div>
 
               {isLoadingLyrics ? (
