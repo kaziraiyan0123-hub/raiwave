@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -12,6 +14,51 @@ using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
 namespace Raiwave;
+
+internal sealed class BoundedSubStream : Stream
+{
+    private readonly FileStream _inner;
+    private readonly long _length;
+    private long _position;
+
+    public BoundedSubStream(string filePath, long start, long length)
+    {
+        _inner = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+        _inner.Seek(start, SeekOrigin.Begin);
+        _length = length;
+    }
+
+    public override bool CanRead => true;
+    public override bool CanSeek => false;
+    public override bool CanWrite => false;
+    public override long Length => _length;
+    public override long Position
+    {
+        get => _position;
+        set => throw new NotSupportedException();
+    }
+
+    public override int Read(byte[] buffer, int offset, int count)
+    {
+        long remaining = _length - _position;
+        if (remaining <= 0) return 0;
+        int toRead = (int)Math.Min(count, remaining);
+        int read = _inner.Read(buffer, offset, toRead);
+        _position += read;
+        return read;
+    }
+
+    public override void Flush() { }
+    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+    public override void SetLength(long value) => throw new NotSupportedException();
+    public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _inner.Dispose();
+        base.Dispose(disposing);
+    }
+}
 
 public partial class Form1 : Form
 {
@@ -146,22 +193,9 @@ public partial class Form1 : Form
                                     end = Math.Max(start, Math.Min(end, totalLen - 1));
                                     long sliceLen = end - start + 1;
 
-                                    byte[] sliceBuf = new byte[sliceLen];
-                                    using (var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read))
-                                    {
-                                        fs.Seek(start, SeekOrigin.Begin);
-                                        int offset = 0;
-                                        while (offset < sliceLen)
-                                        {
-                                            int read = fs.Read(sliceBuf, offset, (int)(sliceLen - offset));
-                                            if (read <= 0) break;
-                                            offset += read;
-                                        }
-                                    }
-
-                                    var mem = new MemoryStream(sliceBuf);
+                                    var subStream = new BoundedSubStream(filePath, start, sliceLen);
                                     args.Response = _webView.CoreWebView2.Environment.CreateWebResourceResponse(
-                                        mem, 206, "Partial Content",
+                                        subStream, 206, "Partial Content",
                                         $"Content-Type: audio/mpeg\r\nAccept-Ranges: bytes\r\nAccess-Control-Allow-Origin: *\r\nContent-Range: bytes {start}-{end}/{totalLen}\r\nContent-Length: {sliceLen}"
                                     );
                                     return;
@@ -219,6 +253,30 @@ public partial class Form1 : Form
                         string localUrl = exists ? $"https://raiwave-offline.local/track/{safeId}" : "";
                         await EmitJsAsync($"window.__raiwaveDesktopAudioCheck && window.__raiwaveDesktopAudioCheck({JsonSerializer.Serialize(trackId)}, {(exists ? "true" : "false")}, {(exists ? info.Length : 0)}, {JsonSerializer.Serialize(localUrl)})");
                     }
+                }
+                catch { }
+            };
+
+            // Open external links outside RAIWAVE / YouTube in system default browser
+            _webView.CoreWebView2.NavigationStarting += (s, args) =>
+            {
+                try
+                {
+                    if (string.IsNullOrEmpty(args.Uri)) return;
+                    if (!Uri.TryCreate(args.Uri, UriKind.Absolute, out var navUri)) return;
+                    if (navUri.Scheme != "http" && navUri.Scheme != "https") return;
+                    string host = navUri.Host.ToLowerInvariant();
+                    if (host.Contains("raiwave.vercel.app") ||
+                        host.Contains("youtube.com") ||
+                        host.Contains("youtube-nocookie.com") ||
+                        host.Contains("youtu.be") ||
+                        host.Contains("googlevideo.com") ||
+                        host.Contains("raiwave-offline.local"))
+                    {
+                        return;
+                    }
+                    args.Cancel = true;
+                    Process.Start(new ProcessStartInfo(args.Uri) { UseShellExecute = true });
                 }
                 catch { }
             };
@@ -282,15 +340,39 @@ public partial class Form1 : Form
 
         try
         {
-            using var resp = await _httpClient.GetAsync(audioUrl, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+            long existingOffset = 0;
+            if (File.Exists(tmpPath))
+            {
+                var tmpPartial = new FileInfo(tmpPath);
+                if (tmpPartial.Length > 0) existingOffset = tmpPartial.Length;
+            }
+
+            using var request = new HttpRequestMessage(HttpMethod.Get, audioUrl);
+            if (existingOffset > 0)
+            {
+                request.Headers.Range = new RangeHeaderValue(existingOffset, null);
+            }
+
+            using var resp = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token);
             if (!resp.IsSuccessStatusCode) throw new Exception($"HTTP {(int)resp.StatusCode}");
 
-            var totalBytes = resp.Content.Headers.ContentLength ?? -1;
+            string? mediaType = resp.Content.Headers.ContentType?.MediaType?.ToLowerInvariant();
+            if (!string.IsNullOrEmpty(mediaType) && (mediaType.Contains("text/html") || mediaType.Contains("application/xhtml")))
+            {
+                throw new Exception("Source returned web page instead of playable audio");
+            }
+
+            bool isResume = resp.StatusCode == System.Net.HttpStatusCode.PartialContent && existingOffset > 0;
+            if (!isResume) existingOffset = 0;
+
+            var contentLen = resp.Content.Headers.ContentLength ?? -1;
+            long totalBytes = contentLen > 0 ? existingOffset + contentLen : -1;
+
             using (var input = await resp.Content.ReadAsStreamAsync(cts.Token))
-            using (var output = new FileStream(tmpPath, FileMode.Create, FileAccess.Write, FileShare.None))
+            using (var output = new FileStream(tmpPath, isResume ? FileMode.Append : FileMode.Create, FileAccess.Write, FileShare.None))
             {
                 var buffer = new byte[16384];
-                long downloaded = 0;
+                long downloaded = existingOffset;
                 int lastPct = -1;
                 int read;
                 while ((read = await input.ReadAsync(buffer, 0, buffer.Length, cts.Token)) > 0)
@@ -332,5 +414,15 @@ public partial class Form1 : Form
         {
             _activeDownloads.TryRemove(safeId, out _);
         }
+    }
+
+    protected override void OnFormClosed(FormClosedEventArgs e)
+    {
+        foreach (var entry in _activeDownloads)
+        {
+            try { entry.Value.Cancel(); } catch { }
+        }
+        _activeDownloads.Clear();
+        base.OnFormClosed(e);
     }
 }

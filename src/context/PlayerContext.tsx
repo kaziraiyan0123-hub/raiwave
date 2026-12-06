@@ -1,6 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useMemo } from 'react'
 import type { Track, Playlist, RepeatMode, ViewMode, Album, Artist, UserProfile, AudioRecording } from '../types'
-import { SAMPLE_TRACKS } from '../data/musicData'
 import { youtubeService } from '../services/youtubePlayer'
 import { parseMediaUrl } from '../utils/urlParser'
 import { searchGlobalMusic } from '../services/musicSearch'
@@ -8,12 +7,17 @@ import { realtimeMusicService } from '../services/realtimeMusicService'
 import { fetchLiveLyrics } from '../services/lyricsService'
 import { offlineService, type TrackDownloadState } from '../services/offlineService'
 import { smartQueueService } from '../services/smartQueueService'
+import { listeningStatsService } from '../services/listeningStatsService'
 import {
   extractPaletteFromImage,
   generatePaletteFromColor,
   type DynamicPalette,
 } from '../services/colorExtractionService'
-import { visualizerAudioService } from '../services/visualizerAudioService'
+import {
+  visualizerAudioService,
+  type EqPresetId,
+  type EqSettings,
+} from '../services/visualizerAudioService'
 import { artistService, extractPrimaryArtistName } from '../services/artistService'
 import { recommendationEngine } from '../services/recommendationEngine'
 import type { LyricLine } from '../types'
@@ -105,10 +109,29 @@ interface PlayerContextType {
   openDedicatedVisualizer: () => void
   closeDedicatedVisualizer: () => void
 
-  // Playlist management
-  createPlaylist: (name: string, description?: string) => Playlist
+  // Playlist & Album management
+  createPlaylist: (name: string, description?: string, color?: string) => Playlist
+  updatePlaylist: (
+    playlistId: string,
+    updates: Partial<Pick<Playlist, 'name' | 'description' | 'coverUrl' | 'color'>>
+  ) => void
+  deletePlaylist: (playlistId: string) => void
   addTrackToPlaylist: (playlistId: string, track: Track) => void
   removeTrackFromPlaylist: (playlistId: string, trackId: string) => void
+  reorderPlaylistTracks: (playlistId: string, fromIndex: number, toIndex: number) => void
+  savedAlbums: Album[]
+  toggleSaveAlbum: (album: Album) => void
+  isAlbumSaved: (albumId: string) => boolean
+
+  // Equalizer & Sleep Timer
+  eqSettings: EqSettings
+  isHardwareEqSupported: boolean
+  setEqEnabled: (enabled: boolean) => void
+  applyEqPreset: (preset: EqPresetId) => void
+  setEqBandGain: (bandIndex: number, gainDb: number) => void
+  sleepTimerMinutes: number | null
+  sleepTimerRemainingSec: number | null
+  setSleepTimer: (minutes: number | null) => void
 
   // Gmail Profile & Developer Management
   userProfile: UserProfile
@@ -144,6 +167,8 @@ interface PlayerContextType {
 
   // Live Synced Lyrics
   liveLyrics: LyricLine[]
+  isLyricsSynced: boolean
+  plainLyricsText: string | null
   isLoadingLyrics: boolean
 
   // Offline Mode & Downloads
@@ -229,6 +254,9 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const lastBlobUrlRef = useRef<string | null>(null)
   const artistRequestIdRef = useRef<number>(0)
   const albumRequestIdRef = useRef<number>(0)
+  const toastTimerRef = useRef<number | null>(null)
+  const isMobilePlayerOpenRef = useRef<boolean>(false)
+  const isDedicatedVisualizerOpenRef = useRef<boolean>(false)
 
   // Current track & queue state (Default idle - starts clean, persisted queue)
   const [currentTrack, setCurrentTrack] = useState<Track | null>(null)
@@ -271,9 +299,42 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     showToast('Recently played history cleared')
   }
 
-  // Live Synced Lyrics State
+  // Live Lyrics State
   const [liveLyrics, setLiveLyrics] = useState<LyricLine[]>([])
+  const [isLyricsSynced, setIsLyricsSynced] = useState<boolean>(false)
+  const [plainLyricsText, setPlainLyricsText] = useState<string | null>(null)
   const [isLoadingLyrics, setIsLoadingLyrics] = useState<boolean>(false)
+
+  // Equalizer State (Web Audio BiquadFilterNode 5-Band EQ + Persistence)
+  const [eqSettings, setEqSettings] = useState<EqSettings>(() => visualizerAudioService.getEqSettings())
+  const setEqEnabled = (enabled: boolean) => {
+    setEqSettings(visualizerAudioService.setEqEnabled(enabled))
+  }
+  const applyEqPreset = (preset: EqPresetId) => {
+    setEqSettings(visualizerAudioService.applyEqPreset(preset))
+  }
+  const setEqBandGain = (bandIndex: number, gainDb: number) => {
+    setEqSettings(visualizerAudioService.setEqBandGain(bandIndex, gainDb))
+  }
+
+  // Sleep Timer State
+  const [sleepTimerMinutes, setSleepTimerMinutes] = useState<number | null>(null)
+  const [sleepTimerEndsAt, setSleepTimerEndsAt] = useState<number | null>(null)
+  const [sleepTimerRemainingSec, setSleepTimerRemainingSec] = useState<number | null>(null)
+  const setSleepTimer = (minutes: number | null) => {
+    if (!minutes || minutes <= 0) {
+      setSleepTimerMinutes(null)
+      setSleepTimerEndsAt(null)
+      setSleepTimerRemainingSec(null)
+      showToast('Sleep timer cancelled')
+      return
+    }
+    const target = Date.now() + Math.round(minutes * 60_000)
+    setSleepTimerMinutes(minutes)
+    setSleepTimerEndsAt(target)
+    setSleepTimerRemainingSec(Math.round(minutes * 60))
+    showToast(`Sleep timer set for ${minutes} min`)
+  }
 
   // Offline Mode & Downloads State (Real verified files only)
   const [offlineTrackIds, setOfflineTrackIds] = useState<string[]>(() => offlineService.getOfflineTrackIds())
@@ -503,7 +564,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       source: 'local',
       genre: 'Personal Recording',
       releaseYear: new Date(rec.createdAt).getFullYear(),
-      color: '#B6F36B',
+      color: '#8B5CF6',
     }
     playTrack(recTrack, [recTrack])
   }
@@ -754,6 +815,37 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   })
 
+  const [savedAlbums, setSavedAlbums] = useState<Album[]>(() => {
+    try {
+      const saved = localStorage.getItem('raiwave_saved_albums')
+      const parsed = saved ? JSON.parse(saved) : []
+      return Array.isArray(parsed) ? parsed : []
+    } catch {
+      return []
+    }
+  })
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('raiwave_saved_albums', JSON.stringify(savedAlbums))
+    } catch {}
+  }, [savedAlbums])
+
+  const isAlbumSaved = (albumId: string) => savedAlbums.some((a) => a.id === albumId)
+
+  const toggleSaveAlbum = (album: Album) => {
+    if (!album || !album.id) return
+    setSavedAlbums((prev) => {
+      const exists = prev.some((a) => a.id === album.id)
+      if (exists) {
+        showToast(`Removed "${album.title}" from Saved Albums`)
+        return prev.filter((a) => a.id !== album.id)
+      }
+      showToast(`Saved "${album.title}" to your Library`)
+      return [album, ...prev]
+    })
+  }
+
   // Keep storage synced strictly from single-source likedTracks
   useEffect(() => {
     try {
@@ -768,9 +860,13 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, [userPlaylists])
 
   const showToast = (msg: string) => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current)
+    }
     setToastMessage(msg)
-    setTimeout(() => {
+    toastTimerRef.current = window.setTimeout(() => {
       setToastMessage((prev) => (prev === msg ? null : prev))
+      toastTimerRef.current = null
     }, 3500)
   }
 
@@ -832,12 +928,10 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     audio.addEventListener('ended', onEnded)
     audio.addEventListener('error', onError)
 
-    // Pre-populate with full audio if available
-    if (SAMPLE_TRACKS[0]?.audioUrl) {
-      audio.src = SAMPLE_TRACKS[0].audioUrl
-    }
-
     return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current)
+      }
       audio.pause()
       audio.src = ''
       audio.removeEventListener('play', onPlay)
@@ -906,8 +1000,12 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         youtubeService
           .loadSearchQuery(`${track.artist} - ${track.title}`, excludeList)
           .then((newId) => {
-            if (newId) {
-              track.youtubeId = newId
+            if (newId && currentTrackRef.current?.id === track.id) {
+              const updatedTrack = { ...track, youtubeId: newId }
+              currentTrackRef.current = updatedTrack
+              setCurrentTrack(updatedTrack)
+              const q = queueRef.current.map((qt) => (qt.id === track.id ? updatedTrack : qt))
+              syncQueueState(q, queueIndexRef.current)
               youtubeService.loadVideo(newId, true)
               return
             }
@@ -1074,25 +1172,61 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   }, [duration, isPlaying, Math.floor(currentTime)])
 
-  // Live Synced Lyrics fetcher
+  // Genuine Listening Telemetry & Sleep Timer Ticker (1s cadence only while active)
+  useEffect(() => {
+    if (!isPlaying && !sleepTimerEndsAt) return
+    const interval = window.setInterval(() => {
+      if (isPlayingRef.current && currentTrackRef.current) {
+        listeningStatsService.recordListeningSeconds(currentTrackRef.current, 1)
+      }
+      if (sleepTimerEndsAt) {
+        const remSec = Math.max(0, Math.ceil((sleepTimerEndsAt - Date.now()) / 1000))
+        setSleepTimerRemainingSec(remSec)
+        if (remSec <= 0) {
+          setSleepTimerEndsAt(null)
+          setSleepTimerMinutes(null)
+          setSleepTimerRemainingSec(null)
+          if (currentEngineRef.current === 'audio' && audioRef.current) {
+            audioRef.current.pause()
+          } else {
+            youtubeService.pause()
+          }
+          setIsPlaying(false)
+          showToast('Sleep timer finished — playback paused')
+        }
+      }
+    }, 1000)
+    return () => window.clearInterval(interval)
+  }, [isPlaying, sleepTimerEndsAt])
+
+  // Live Lyrics fetcher (LRCLIB synced LRC + plain lyrics; never generates fake lines)
   useEffect(() => {
     if (!currentTrack) {
       setLiveLyrics([])
+      setIsLyricsSynced(false)
+      setPlainLyricsText(null)
       return
     }
 
     if (currentTrack.lyrics && currentTrack.lyrics.length > 0) {
       setLiveLyrics(currentTrack.lyrics)
+      setIsLyricsSynced(true)
+      setPlainLyricsText(null)
       return
     }
 
     let isMounted = true
     setIsLoadingLyrics(true)
+    setLiveLyrics([])
+    setIsLyricsSynced(false)
+    setPlainLyricsText(null)
 
     fetchLiveLyrics(currentTrack.title, currentTrack.artist, currentTrack.duration)
-      .then((lines) => {
+      .then((res) => {
         if (isMounted) {
-          setLiveLyrics(lines)
+          setLiveLyrics(res.lines)
+          setIsLyricsSynced(res.isSynced)
+          setPlainLyricsText(res.plainText)
           setIsLoadingLyrics(false)
         }
       })
@@ -1132,8 +1266,12 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         youtubeService.loadSearchQuery(`${track.artist} - ${track.title}`).then((vid) => {
           if (playRequestIdRef.current !== reqId) return
           if (vid) {
-            track.youtubeId = vid
+            const updatedTrack = { ...track, youtubeId: vid }
             if (currentTrackRef.current?.id === track.id) {
+              currentTrackRef.current = updatedTrack
+              setCurrentTrack(updatedTrack)
+              const q = queueRef.current.map((qt) => (qt.id === track.id ? updatedTrack : qt))
+              syncQueueState(q, queueIndexRef.current)
               currentEngineRef.current = 'youtube'
               setActiveEngine('youtube')
               if (audioRef.current) {
@@ -1182,8 +1320,12 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       youtubeService.loadSearchQuery(`${track.artist} - ${track.title}`).then((vid) => {
         if (playRequestIdRef.current !== reqId) return
         if (vid) {
-          track.youtubeId = vid
+          const updatedTrack = { ...track, youtubeId: vid }
           if (currentTrackRef.current?.id === track.id) {
+            currentTrackRef.current = updatedTrack
+            setCurrentTrack(updatedTrack)
+            const q = queueRef.current.map((qt) => (qt.id === track.id ? updatedTrack : qt))
+            syncQueueState(q, queueIndexRef.current)
             youtubeService.loadVideo(vid, shouldPlay)
           }
         } else {
@@ -1262,8 +1404,9 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       startOnlinePlayback(track, shouldPlay, reqId)
     }
 
-    // Add to history & persist in localStorage
+    // Add to history & listening stats
     recommendationEngine.recordPlay(track)
+    listeningStatsService.recordPlayStart(track)
     setHistory((prev) => {
       const filtered = prev.filter((t) => t.id !== track.id)
       const updated = [track, ...filtered].slice(0, 30)
@@ -1374,7 +1517,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       source: 'youtube',
       genre: 'Streaming',
       releaseYear: new Date().getFullYear(),
-      color: '#B6F36B',
+      color: '#8B5CF6',
     }
 
     setCurrentTrack(newTrack)
@@ -1523,7 +1666,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     loadAndPlayTrack(curQueue[prevIdx], true)
   }
 
-  // Keep MediaSession refs continuously updated with latest functions and values
+  // Keep MediaSession & overlay refs continuously updated with latest functions and values
   useEffect(() => {
     togglePlayRef.current = togglePlay
     prevTrackRef.current = prevTrack
@@ -1532,41 +1675,45 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     isPlayingRef.current = isPlaying
     currentTimeRef.current = currentTime
     durationRef.current = duration
-  }, [togglePlay, prevTrack, nextTrack, seek, isPlaying, currentTime, duration])
+    isMobilePlayerOpenRef.current = isMobilePlayerOpen
+    isDedicatedVisualizerOpenRef.current = isDedicatedVisualizerOpen
+  }, [togglePlay, prevTrack, nextTrack, seek, isPlaying, currentTime, duration, isMobilePlayerOpen, isDedicatedVisualizerOpen])
 
-  // Native Android Media Notification Callback bridge
+  // Native Android Media Notification Callback bridge (registered once; uses refs)
   useEffect(() => {
     ;(window as any).__raiwaveMediaControl = (action: string) => {
       if (action === 'play') {
-        if (!isPlayingRef.current) togglePlay()
+        if (!isPlayingRef.current) togglePlayRef.current()
       } else if (action === 'pause') {
         // Protect against spurious audiofocus loss from native notification service within 3.5s of starting playback
         if (Date.now() - lastPlayTimeRef.current < 3500) {
           console.warn('Ignoring premature audiofocus pause event from native service')
           return
         }
-        if (isPlayingRef.current) togglePlay()
+        if (isPlayingRef.current) togglePlayRef.current()
       } else if (action === 'play_pause') {
-        togglePlay()
+        togglePlayRef.current()
       } else if (action === 'next') {
-        nextTrack()
+        nextTrackRef.current()
       } else if (action === 'prev') {
-        prevTrack()
+        prevTrackRef.current()
       } else if (action.startsWith('seek:')) {
         const sec = parseFloat(action.replace('seek:', ''))
-        if (!isNaN(sec)) seek(sec)
+        if (!isNaN(sec)) seekRef.current(sec)
       }
     }
     return () => {
       delete (window as any).__raiwaveMediaControl
     }
-  }, [togglePlay, nextTrack, prevTrack])
+  }, [])
 
   const handleTrackEnd = () => {
+    const dur = durationRef.current
+    const cur = currentTimeRef.current
     // A track can only legitimately end if it reached near the end of its duration.
     // Spurious ENDED events fired by YouTube during stream unloads or buffer stalls must be ignored!
-    if (duration > 5 && currentTime < duration - 4) {
-      console.warn(`Spurious track end ignored (currentTime: ${currentTime}, duration: ${duration})`)
+    if (dur > 5 && cur < dur - 4) {
+      console.warn(`Spurious track end ignored (currentTime: ${cur}, duration: ${dur})`)
       return
     }
 
@@ -1636,19 +1783,12 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         (currentTrackRef.current?.id === trackId ? currentTrackRef.current : null) ||
         queueRef.current.find((t) => t.id === trackId) ||
         history.find((t) => t.id === trackId) ||
-        SAMPLE_TRACKS.find((t) => t.id === trackId) ||
-        ({
-          id: trackId,
-          title: 'Liked Track',
-          artist: 'Favorite Artist',
-          album: 'Liked Songs',
-          duration: 210,
-          coverUrl:
-            'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=600&auto=format&fit=crop&q=80',
-          source: 'youtube',
-          genre: 'Music',
-          releaseYear: new Date().getFullYear(),
-        } as Track)
+        realtimeTopTracks.find((t) => t.id === trackId) ||
+        realtimeRecommended.find((t) => t.id === trackId)
+      if (!resolved) {
+        showToast('Track metadata unavailable to save')
+        return
+      }
       const updated = dedupTracksById([resolved, ...curLiked])
       likedTracksRef.current = updated
       setLikedTracks(updated)
@@ -1850,7 +1990,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const canGoBack = viewHistory.length > 1 || currentView !== 'home'
 
-  // Hardware/Browser back button listener for mobile
+  // Hardware/Browser back button listener for mobile (uses refs; registered once)
   useEffect(() => {
     const handlePopState = (e: PopStateEvent) => {
       if (e.state?.mode) {
@@ -1861,11 +2001,11 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         setAppModeState(e.state.mode)
         return
       }
-      if (isDedicatedVisualizerOpen) {
+      if (isDedicatedVisualizerOpenRef.current) {
         setIsDedicatedVisualizerOpen(false)
         return
       }
-      if (isMobilePlayerOpen) {
+      if (isMobilePlayerOpenRef.current) {
         setIsMobilePlayerOpen(false)
         return
       }
@@ -1877,7 +2017,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
     window.addEventListener('popstate', handlePopState)
     return () => window.removeEventListener('popstate', handlePopState)
-  }, [isMobilePlayerOpen, isDedicatedVisualizerOpen])
+  }, [])
 
   const openPlaylist = (playlist: Playlist) => {
     setSelectedPlaylist(playlist)
@@ -1945,27 +2085,63 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   }
 
-  const createPlaylist = (name: string, description?: string): Playlist => {
+  const createPlaylist = (name: string, description?: string, color?: string): Playlist => {
+    const now = Date.now()
     const newPlaylist: Playlist = {
-      id: `user-playlist-${Date.now()}`,
-      name: name || `My Playlist #${userPlaylists.length + 1}`,
-      description: description || 'Created by you on RAIWAVE.',
-      coverUrl: 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=600&auto=format&fit=crop&q=80',
+      id: `user-playlist-${now}`,
+      name: name.trim() || `My Playlist #${userPlaylists.length + 1}`,
+      description: description?.trim() || 'Curated playlist on RAIWAVE.',
+      coverUrl: '',
       tracks: [],
-      owner: 'You',
-      color: '#10b981',
+      owner: userProfile.name || 'You',
+      color: color || '#8B5CF6',
       isCustom: true,
+      createdAt: now,
+      updatedAt: now,
     }
     setUserPlaylists((prev) => [newPlaylist, ...prev])
     return newPlaylist
   }
 
+  const updatePlaylist = (
+    playlistId: string,
+    updates: Partial<Pick<Playlist, 'name' | 'description' | 'coverUrl' | 'color'>>
+  ) => {
+    const now = Date.now()
+    setUserPlaylists((prev) =>
+      prev.map((pl) => {
+        if (pl.id !== playlistId) return pl
+        const updated = { ...pl, ...updates, updatedAt: now }
+        setSelectedPlaylist((cur) => (cur?.id === playlistId ? updated : cur))
+        return updated
+      })
+    )
+    showToast('Playlist updated')
+  }
+
+  const deletePlaylist = (playlistId: string) => {
+    setUserPlaylists((prev) => prev.filter((pl) => pl.id !== playlistId))
+    if (selectedPlaylist?.id === playlistId) {
+      setSelectedPlaylist(null)
+      navigateTo('library')
+    }
+    showToast('Playlist deleted')
+  }
+
   const addTrackToPlaylist = (playlistId: string, track: Track) => {
+    const now = Date.now()
     setUserPlaylists((prev) =>
       prev.map((pl) => {
         if (pl.id === playlistId) {
           if (pl.tracks.some((t) => t.id === track.id)) return pl
-          return { ...pl, tracks: [...pl.tracks, track] }
+          const updated: Playlist = {
+            ...pl,
+            coverUrl: pl.coverUrl || track.coverUrl,
+            tracks: [...pl.tracks, track],
+            updatedAt: now,
+          }
+          setSelectedPlaylist((cur) => (cur?.id === playlistId ? updated : cur))
+          return updated
         }
         return pl
       })
@@ -1973,30 +2149,58 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }
 
   const removeTrackFromPlaylist = (playlistId: string, trackId: string) => {
+    const now = Date.now()
     setUserPlaylists((prev) =>
       prev.map((pl) => {
         if (pl.id === playlistId) {
-          return { ...pl, tracks: pl.tracks.filter((t) => t.id !== trackId) }
+          const updated: Playlist = {
+            ...pl,
+            tracks: pl.tracks.filter((t) => t.id !== trackId),
+            updatedAt: now,
+          }
+          setSelectedPlaylist((cur) => (cur?.id === playlistId ? updated : cur))
+          return updated
         }
         return pl
       })
     )
   }
 
+  const reorderPlaylistTracks = (playlistId: string, fromIndex: number, toIndex: number) => {
+    const now = Date.now()
+    setUserPlaylists((prev) =>
+      prev.map((pl) => {
+        if (pl.id !== playlistId) return pl
+        if (
+          fromIndex === toIndex ||
+          fromIndex < 0 ||
+          toIndex < 0 ||
+          fromIndex >= pl.tracks.length ||
+          toIndex >= pl.tracks.length
+        ) {
+          return pl
+        }
+        const nextTracks = [...pl.tracks]
+        const [moved] = nextTracks.splice(fromIndex, 1)
+        nextTracks.splice(toIndex, 0, moved)
+        const updated: Playlist = { ...pl, tracks: nextTracks, updatedAt: now }
+        setSelectedPlaylist((cur) => (cur?.id === playlistId ? updated : cur))
+        return updated
+      })
+    )
+  }
+
   const playMoodStation = async (moodTitle: string, tag: string) => {
-    showToast(`🎶 Tuning into Mood Station: ${moodTitle}...`)
+    showToast(`Tuning into ${moodTitle}...`)
     try {
-      const results = await searchGlobalMusic(`${tag} hits songs`)
+      const results = await searchGlobalMusic(`${tag} official audio`)
       if (results.length > 0) {
         playTrack(results[0], results)
       } else {
-        const fallback = SAMPLE_TRACKS.filter((t) => t.genre.toLowerCase().includes(tag.toLowerCase()))
-        if (fallback.length > 0) {
-          playTrack(fallback[0], fallback)
-        }
+        showToast(`Could not load "${moodTitle}" tracks right now`)
       }
     } catch {
-      showToast(`Enjoying ${moodTitle}!`)
+      showToast(`Unable to load "${moodTitle}" offline`)
     }
   }
 
@@ -2016,6 +2220,8 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         history,
         clearHistory,
         liveLyrics,
+        isLyricsSynced,
+        plainLyricsText,
         isLoadingLyrics,
         offlineTrackIds,
         downloadStates,
@@ -2076,8 +2282,22 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         isLoadingArtist,
         setSearchQuery,
         createPlaylist,
+        updatePlaylist,
+        deletePlaylist,
         addTrackToPlaylist,
         removeTrackFromPlaylist,
+        reorderPlaylistTracks,
+        savedAlbums,
+        toggleSaveAlbum,
+        isAlbumSaved,
+        eqSettings,
+        isHardwareEqSupported: visualizerAudioService.isHardwareEqConnected(),
+        setEqEnabled,
+        applyEqPreset,
+        setEqBandGain,
+        sleepTimerMinutes,
+        sleepTimerRemainingSec,
+        setSleepTimer,
         activeCategory,
         setActiveCategory,
         isMobilePlayerOpen,

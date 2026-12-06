@@ -60,7 +60,7 @@ const PREMAPPED_CATALOG: Record<string, string> = {
 }
 
 function normalizeKey(str: string): string {
-  return str.toLowerCase().replace(/[^a-z0-9]/g, '')
+  return str.toLowerCase().replace(/[^\p{L}\p{N}\p{M}]/gu, '')
 }
 
 export async function resolveYouTubeVideoId(query: string, excludeIds: string[] = []): Promise<string | null> {

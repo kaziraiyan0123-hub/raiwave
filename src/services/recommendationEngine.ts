@@ -33,17 +33,19 @@ export interface RecommendationSection {
   id: string
   title: string
   subtitle: string
+  reasonBadge?: string
   tracks: Track[]
 }
 
 function normalizeTrackIdentity(t: Track): string {
-  return `${t.title.toLowerCase().trim()}|${t.artist.toLowerCase().trim()}`
+  return `${(t.title || '').toLowerCase().trim()}|${(t.artist || '').toLowerCase().trim()}`
 }
 
 function deduplicateTracks(tracks: Track[]): Track[] {
   const seen = new Set<string>()
   const out: Track[] = []
   for (const t of tracks) {
+    if (!t || !t.id || !t.title) continue
     const key = normalizeTrackIdentity(t)
     if (!seen.has(t.id) && !seen.has(key)) {
       seen.add(t.id)
@@ -57,8 +59,14 @@ function deduplicateTracks(tracks: Track[]): Track[] {
 function getPreferredMixOrder(): string[] {
   const hour = new Date().getHours()
   if (hour >= 5 && hour < 12) return ['Acoustic', 'Lofi', 'Indie', 'Pop']
-  if (hour >= 12 && hour < 18) return ['Pop', 'Synthpop', 'Indie', 'Bengali']
-  return ['Lofi', 'Romantic', 'Bengali', 'Acoustic']
+  if (hour >= 12 && hour < 18) return ['Pop', 'Rock', 'Indie', 'Bangla']
+  return ['Lofi', 'Romantic', 'Bangla', 'Acoustic']
+}
+
+function isBengaliTrack(t: Track): boolean {
+  const text = `${t.title} ${t.artist} ${t.genre} ${t.album || ''}`
+  if (/[\u0980-\u09FF]/.test(text)) return true
+  return /bangla|bengali|dhaka|kolkata|habib|arnob|tahsan|pritom|artcell|warfez|fossils|anupam|arijit/i.test(text)
 }
 
 class RecommendationEngine {
@@ -160,6 +168,16 @@ class RecommendationEngine {
     this.saveProfile()
   }
 
+  public getTrackReason(track: Track, likedIds: Set<string>): string {
+    if (likedIds.has(track.id)) return 'From your Liked Songs'
+    const aWeight = this.profile.artistWeights[track.artist] || 0
+    if (aWeight >= 2) return `Matches your interest in ${track.artist}`
+    const gWeight = this.profile.genreWeights[track.genre || 'Music'] || 0
+    if (gWeight >= 2 && track.genre) return `Based on your ${track.genre} listening`
+    if ((this.profile.playCounts[track.id] || 0) === 0) return 'Fresh discovery outside your queue'
+    return 'Fits your current session flow'
+  }
+
   private scoreTrack(
     track: Track,
     likedIds: Set<string>,
@@ -181,7 +199,6 @@ class RecommendationEngine {
     if (playlistArtistHits.has(a.toLowerCase())) score += 5
     if (playlistGenreHits.has(g.toLowerCase())) score += 3.5
 
-    // Search history affinity boost
     const hay = `${track.title} ${track.artist} ${track.genre}`.toLowerCase()
     for (let i = 0; i < Math.min(5, this.profile.searchKeywords.length); i++) {
       if (hay.includes(this.profile.searchKeywords[i])) {
@@ -189,7 +206,6 @@ class RecommendationEngine {
       }
     }
 
-    // Time-of-day vibe alignment when taste profile is sparse
     const timeGenres = getPreferredMixOrder()
     if (timeGenres.some((tg) => g.toLowerCase().includes(tg.toLowerCase()))) {
       score += 2
@@ -216,17 +232,19 @@ class RecommendationEngine {
     playlists: Playlist[] = [],
     realtimePool: Track[] = []
   ): RecommendationSection[] {
-    const poolRaw: Track[] = [...SAMPLE_TRACKS, ...realtimePool]
-    for (const ca of CURATED_ARTISTS) {
-      poolRaw.push(...ca.topTracks)
-    }
+    const liveRaw: Track[] = [...realtimePool, ...history, ...likedTracks]
     for (const pl of playlists) {
-      poolRaw.push(...(pl.tracks || []))
+      liveRaw.push(...(pl.tracks || []))
     }
+    for (const ca of CURATED_ARTISTS) {
+      liveRaw.push(...ca.topTracks)
+    }
+
+    // Keep starter sample catalog purely as an offline/cold-start backstop when pool is small
+    const poolRaw = liveRaw.length >= 10 ? liveRaw : [...liveRaw, ...SAMPLE_TRACKS]
     const allPool = deduplicateTracks(poolRaw)
     const likedIds = new Set(likedTracks.map((t) => t.id))
 
-    // Harvest genre & artist signals from user's playlists
     const playlistArtistHits = new Set<string>()
     const playlistGenreHits = new Set<string>()
     for (const pl of playlists) {
@@ -236,7 +254,6 @@ class RecommendationEngine {
       }
     }
 
-    // Filter out heavily skipped tracks (>= 2 early skips) unless user explicitly liked them
     const eligiblePool = allPool.filter(
       (t) => likedIds.has(t.id) || (this.profile.skipCounts[t.id] || 0) < 2
     )
@@ -249,8 +266,6 @@ class RecommendationEngine {
       .sort((a, b) => b.score - a.score)
 
     const sections: RecommendationSection[] = []
-
-    // 1. Primary Personalized Mix reacting live to Familiar / Balanced / Discover
     const pref = this.profile.discoveryPreference
     const hasPersonalData =
       history.length > 0 ||
@@ -270,23 +285,23 @@ class RecommendationEngine {
 
     const modeSubtitle =
       pref === 'familiar'
-        ? 'Focused on artists, likes, and replay favorites you love'
+        ? 'Focused on artists, likes, and replay favorites you return to'
         : pref === 'discover'
           ? 'Unheard tracks and adjacent genres tailored to your taste'
           : hasPersonalData
-            ? 'Shaped by your plays, playlists, searches, and likes'
-            : 'Start playing or liking songs to sharpen your personal mix'
+            ? 'Adapted dynamically from your plays, likes, playlists, and searches'
+            : 'Play or like tracks to sharpen your personal RAIWAVE feed'
 
     if (topRecommended.length > 0) {
       sections.push({
         id: 'recommended-for-you',
         title: modeLabel,
         subtitle: modeSubtitle,
+        reasonBadge: hasPersonalData ? 'Personalized' : 'Curated',
         tracks: topRecommended,
       })
     }
 
-    // 2. "Because You Listened To [Anchor]" (from recent play or liked track)
     const anchor = history[0] || likedTracks[0]
     if (anchor) {
       const targetGenre = (anchor.genre || '').toLowerCase()
@@ -306,31 +321,45 @@ class RecommendationEngine {
         sections.push({
           id: 'because-you-listened',
           title: `Because You Listened To ${anchor.artist}`,
-          subtitle: `Vibes matching ${anchor.title}`,
+          subtitle: `Tracks sharing sonic energy with ${anchor.title}`,
+          reasonBadge: 'Similarity Match',
           tracks: similarTracks,
         })
       }
     }
 
-    // 3. Curated Bengali / Indie / English Mix & Discovery Mix
     const topRecIds = new Set(topRecommended.map((t) => t.id))
-    const discoveryTracks = scoredPool
+
+    const bengaliPicks = scoredPool
       .map((x) => x.track)
-      .filter((t) => {
-        if (pref === 'familiar') return !topRecIds.has(t.id)
-        return (this.profile.playCounts[t.id] || 0) === 0 && !topRecIds.has(t.id)
-      })
+      .filter((t) => isBengaliTrack(t))
       .slice(0, 8)
 
-    if (discoveryTracks.length >= 3) {
+    if (bengaliPicks.length >= 2) {
       sections.push({
-        id: 'discover-mix',
-        title: pref === 'familiar' ? 'More From Your Vault' : 'Discover Weekly Mix',
+        id: 'bangla-waves',
+        title: 'Bangla Waves & Subcontinental Mix',
+        subtitle: 'Bengali indie, acoustic, band, and modern hits tuned to your library',
+        reasonBadge: 'Bangla Selection',
+        tracks: bengaliPicks,
+      })
+    }
+
+    const globalEnglishPicks = scoredPool
+      .map((x) => x.track)
+      .filter((t) => !isBengaliTrack(t) && !topRecIds.has(t.id))
+      .slice(0, 8)
+
+    if (globalEnglishPicks.length >= 3) {
+      sections.push({
+        id: 'daily-discover-mix',
+        title: pref === 'familiar' ? 'More From Your Vault' : 'Daily Global & Indie Mix',
         subtitle:
           pref === 'familiar'
-            ? 'Familiar tracks from artists across your library'
-            : 'Fresh Bengali, Indie & Global tracks outside your recent queue',
-        tracks: discoveryTracks,
+            ? 'Familiar tracks from artists across your saved collection'
+            : 'English, Indie & global cuts selected outside your recent queue',
+        reasonBadge: pref === 'familiar' ? 'Vault Replay' : 'Daily Discovery',
+        tracks: globalEnglishPicks,
       })
     }
 

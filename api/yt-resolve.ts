@@ -13,8 +13,8 @@ interface Candidate {
 function extractKeywords(str: string): string[] {
   return str
     .toLowerCase()
-    .split(/[\s|•\-_,()]+/)
-    .map((w) => w.replace(/[^a-z0-9\u0980-\u09FF]/g, ''))
+    .split(/[\s|•\-_,/()[\]]+/)
+    .map((w) => w.replace(/[^\p{L}\p{N}\p{M}]/gu, ''))
     .filter((w) => w.length >= 2)
 }
 
@@ -162,15 +162,21 @@ async function findExactSongVideoId(query: string, excludeIds: string[] = []): P
     if (titleLower.includes('official')) score += 100
     if (titleLower.includes('lyrics') || titleLower.includes('lyrical')) score += 60
 
-    // Exact or Core title match bonus
-    const coreTitle = c.title.split(/[-–|:(\[]+/)[0].trim().toLowerCase()
-    const normCore = coreTitle.replace(/[^a-z0-9]/g, '')
-    if (queryParts.some((p) => p.toLowerCase().replace(/[^a-z0-9]/g, '') === normCore)) {
+    // Exact or Core title match bonus (Unicode-safe: ignore empty non-Latin reductions)
+    const coreTitle = c.title.split(/[-–|:([]+/)[0].trim().toLowerCase()
+    const normCore = coreTitle.replace(/[^\p{L}\p{N}\p{M}]/gu, '')
+    if (
+      normCore.length > 0 &&
+      queryParts.some((p) => {
+        const np = p.toLowerCase().replace(/[^\p{L}\p{N}\p{M}]/gu, '')
+        return np.length > 0 && np === normCore
+      })
+    ) {
       score += 350
     }
 
     // Divergent words penalty in core title (prevents picking tracks with completely different extra words)
-    const coreWords = extractKeywords(c.title.split(/[-–|:(\[]+/)[0])
+    const coreWords = extractKeywords(c.title.split(/[-–|:([]+/)[0])
     const extraWords = coreWords.filter(
       (tw) => !qWords.some((qw) => qw === tw || qw.includes(tw) || tw.includes(qw))
     )

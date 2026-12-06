@@ -133,7 +133,7 @@ export const RaiwaveLogo: React.FC<LogoProps> = ({
         <div className="flex flex-col leading-none">
           <div className="flex items-center gap-1">
             <span className={`font-display font-black tracking-wider text-white ${text}`}>
-              RAI<span className="text-[#B6F36B]">WAVE</span>
+              RAI<span className="text-[#A78BFA]">WAVE</span>
             </span>
           </div>
           <span className={`font-medium tracking-[0.22em] text-[#929DA8] uppercase mt-0.5 ${sub}`}>

@@ -1,4 +1,4 @@
-name: Build and Release Android APK
+name: Build and Release RAIWAVE v2.0.0
 
 on:
   push:
@@ -41,30 +41,65 @@ jobs:
           name: RAIWAVE-Android-APK
           path: build-output/RAIWAVE.apk
 
-      - name: Release APK
-        uses: softprops/action-gh-release@v2
-        if: startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/main'
-        with:
-          tag_name: v1.2.9
-          name: "RAIWAVE v1.2.9 Official Release"
-          body: |
-            ### RAIWAVE v1.2.9 Release
-            - Native mobile layout overhaul: compact responsive carousels, clean headers.
-            - Brand-new Dedicated Immersive 6-Mode Music Visualizer (Spectrum, Wave, Particles, Aurora, Rings, Cinematic).
-            - Removed old visualizer and clutter from Home/Main screens.
-            - Preserved full audio playback engine, queue, and background notification controls.
-            ### 🎵 RAIWAVE v1.2.7 — Feel Every Frequency
-            **Lead Engineer & Creator:** Kazi Raiyan
+  build-desktop:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
 
-            - **Android APK:** Download and install `RAIWAVE.apk` (v1.2.7) directly through the in-app updater or web.
-            - **Web & PWA:** [https://raiwave.vercel.app](https://raiwave.vercel.app)
-            - **Desktop:** Run `RAIWAVE.exe` with embedded icon and offline mode.
-            - **What's New in v1.2.7:**
-              - **Clean Mobile Screen & Removed Floating Card:** Restricted `AndroidMediaNotificationCard` to desktop/tablets (`hidden md:block`), completely eliminating the in-app floating controller that obstructed mobile views and caused confusing duplicate play/pause buttons.
-              - **Permanent Elimination of Song Replacement:** Guarded against premature/spurious YouTube player `ENDED` events during stream transitions in both `youtubePlayer.ts` and `PlayerContext.tsx`. Selecting any song now reliably plays that exact song without being replaced by another track.
-              - **Intuitive Mobile Track Tapping:** Tapping an already playing track row or card now seamlessly opens the mobile full player instead of inadvertently pausing playback. Explicit play/pause buttons remain dedicated to playback toggle.
-              - **Precision Catalog Cleaning:** Purged ambiguous generic aliases from `PREMAPPED_CATALOG`, ensuring exact artist and title match fidelity.
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Publish Single-File Windows Executable
+        run: |
+          dotnet publish desktop/Raiwave.csproj -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -o build-desktop-out
+          mkdir -Force build-output-exe
+          Copy-Item build-desktop-out/Raiwave.exe build-output-exe/RAIWAVE.exe -Force
+
+      - name: Upload Desktop Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: RAIWAVE-Windows-EXE
+          path: build-output-exe/RAIWAVE.exe
+
+  publish-release:
+    needs: [ build-apk, build-desktop ]
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/main'
+    steps:
+      - name: Download APK
+        uses: actions/download-artifact@v4
+        with:
+          name: RAIWAVE-Android-APK
+          path: release-files
+
+      - name: Download EXE
+        uses: actions/download-artifact@v4
+        with:
+          name: RAIWAVE-Windows-EXE
+          path: release-files
+
+      - name: Publish GitHub Release v2.0.0
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v2.0.0
+          name: "RAIWAVE v2.0.0 Official Release"
+          body: |
+            ### RAIWAVE v2.0.0 — Next-Generation Music Ecosystem
+            **Created by Raiyan** • [raiwave.vercel.app](https://raiwave.vercel.app)
+
+            - **Android APK (`RAIWAVE.apk`):** Standalone native Android music player with verified offline vault & external browser link isolation.
+            - **Windows Desktop (`RAIWAVE.exe`):** Streaming bounded byte-range offline audio server with HTML content-type guard & clean single-file packaging.
+            - **Highlights in v2.0.0:**
+              - Deep obsidian-and-purple visual identity with full reduced-motion and keyboard navigation support
+              - 5-Band Web Audio Equalizer (`60Hz`–`12kHz`) + Sleep Timer across Desktop & Mobile players
+              - Real-data Listening Insights & Music Personality analytics (7-day activity, top artists, top genres)
+              - Global Artist & Album search discovery, custom playlist editor/reordering/sharing, Album save/shuffle, and synced + standard LRCLIB lyrics
+              - Unicode-safe Bangla/Hindi/Global search & YouTube resolver cache accuracy + stale-closure track-end fix
           files: |
-            build-output/RAIWAVE.apk
+            release-files/RAIWAVE.apk
+            release-files/RAIWAVE.exe
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

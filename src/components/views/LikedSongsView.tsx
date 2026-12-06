@@ -72,7 +72,7 @@ export const LikedSongsView: React.FC = () => {
         <button
           onClick={handlePlayAll}
           disabled={likedTracks.length === 0}
-          className="w-14 h-14 rounded-full bg-[#8B5CF6] hover:bg-[#c4f885] disabled:bg-gray-700 text-[#0B0D13] flex items-center justify-center transition-transform hover:scale-105 active:scale-95 shadow-[0_0_20px_rgba(182,243,107,0.35)]"
+          className="w-14 h-14 rounded-full bg-[#8B5CF6] hover:bg-[#7C3AED] disabled:bg-white/10 disabled:opacity-40 text-white flex items-center justify-center transition-all hover:scale-105 active:scale-95 shadow-[0_0_20px_rgba(139,92,246,0.35)] cursor-pointer"
         >
           {isCurrentPlaying ? (
             <Pause className="w-6 h-6 fill-current" />

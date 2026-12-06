@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react'
+import React, { useState, useEffect } from 'react'
 import {
   Play,
   Pause,
@@ -14,14 +14,11 @@ import {
   Volume2,
   VolumeX,
   ListMusic,
-  Speaker,
-  Headphones,
-  Laptop,
-  Cast,
-  Check,
+  Sliders,
 } from 'lucide-react'
 import { usePlayer } from '../context/PlayerContext'
 import { RaiwaveIcon } from './RaiwaveLogo'
+import { SoundControlsModal } from './SoundControlsModal'
 
 export const AndroidMediaNotificationCard: React.FC = () => {
   const {
@@ -48,36 +45,20 @@ export const AndroidMediaNotificationCard: React.FC = () => {
     toggleNotification,
     isNotificationExpanded,
     toggleNotificationExpanded,
-    showToast,
     dynamicTheme,
     queue,
     queueIndex,
     isQueuePanelOpen,
     toggleQueuePanel,
+    sleepTimerRemainingSec,
   } = usePlayer()
 
-  // Audio Output Selector state
-  const [selectedOutput, setSelectedOutput] = useState<string>('RAIWAVE Studio Audio')
-  const [isOutputMenuOpen, setIsOutputMenuOpen] = useState<boolean>(false)
+  const [isSoundModalOpen, setIsSoundModalOpen] = useState<boolean>(false)
   const [coverError, setCoverError] = useState<boolean>(false)
-  const outputMenuRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
     setCoverError(false)
   }, [currentTrack?.id, currentTrack?.coverUrl])
-
-  // Close output menu when clicking outside
-  useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
-      if (outputMenuRef.current && !outputMenuRef.current.contains(e.target as Node)) {
-        setIsOutputMenuOpen(false)
-      }
-    }
-    if (isOutputMenuOpen) {
-      document.addEventListener('mousedown', handleClickOutside)
-    }
-    return () => document.removeEventListener('mousedown', handleClickOutside)
-  }, [isOutputMenuOpen])
 
   if (!currentTrack || !isNotificationOpen) return null
 
@@ -92,19 +73,6 @@ export const AndroidMediaNotificationCard: React.FC = () => {
   const liked = isLiked(currentTrack.id)
   const accentColor = dynamicTheme.primary || '#A78BFA'
   const secondaryColor = dynamicTheme.secondary || '#8B5CF6'
-
-  const audioOutputs = [
-    { id: 'default', name: 'This device', icon: Laptop, desc: 'Built-in Speaker' },
-    { id: 'bt_headset', name: 'Bluetooth Headphones', icon: Headphones, desc: 'Wireless Audio' },
-    { id: 'studio_spk', name: 'Studio Speakers', icon: Speaker, desc: 'High-Fidelity Output' },
-    { id: 'airplay_cast', name: 'AirPlay / Cast Device', icon: Cast, desc: 'Network Receiver' },
-  ]
-
-  const handleSelectOutput = (name: string) => {
-    setSelectedOutput(name)
-    setIsOutputMenuOpen(false)
-    showToast(`🔊 Switched audio output to ${name}`)
-  }
 
 
   return (
@@ -133,50 +101,6 @@ export const AndroidMediaNotificationCard: React.FC = () => {
         }}
       >
         {/* Soft Ambient Dynamic Glow Orbs */}
-        <div
-          className="absolute -top-16 -right-16 w-56 h-56 rounded-full opacity-25 blur-3xl pointer-events-none transition-all duration-700"
-          style={{ backgroundColor: accentColor }}
-        />
-        <div
-          className="absolute -bottom-16 -left-16 w-56 h-56 rounded-full opacity-20 blur-3xl pointer-events-none transition-all duration-700"
-          style={{ backgroundColor: accentColor }}
-        />
-
-        {/* Audio Output Dropdown Menu (Available in both modes) */}
-        {isOutputMenuOpen && (
-          <div
-            ref={outputMenuRef}
-            className="absolute top-14 left-4 sm:left-6 w-64 bg-[#161224]/95 backdrop-blur-2xl border border-white/15 rounded-2xl p-2 shadow-2xl z-40 animate-in fade-in zoom-in-95 duration-150"
-          >
-            <div className="px-2.5 py-1.5 text-[11px] font-semibold tracking-wider text-white/50 uppercase">
-              Select Audio Output
-            </div>
-            {audioOutputs.map((item) => {
-              const Icon = item.icon
-              const isSelected = selectedOutput === item.name
-              return (
-                <button
-                  key={item.id}
-                  onClick={() => handleSelectOutput(item.name)}
-                  className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium transition-colors cursor-pointer ${
-                    isSelected
-                      ? 'bg-purple-600/25 text-white border border-purple-500/30'
-                      : 'text-white/80 hover:bg-white/10 hover:text-white'
-                  }`}
-                >
-                  <div className="flex items-center gap-2.5">
-                    <Icon className={`w-4 h-4 ${isSelected ? 'text-[#A78BFA]' : 'text-white/50'}`} />
-                    <div className="text-left">
-                      <div className="font-semibold">{item.name}</div>
-                      <div className="text-[10px] text-white/50">{item.desc}</div>
-                    </div>
-                  </div>
-                  {isSelected && <Check className="w-4 h-4 text-[#A78BFA]" />}
-                </button>
-              )
-            })}
-          </div>
-        )}
 
         {/* =========================================================================
             1. COMPACT VIEW (Exact match to Reference Image "Compact View")
@@ -210,18 +134,18 @@ export const AndroidMediaNotificationCard: React.FC = () => {
               className="flex-1 min-w-0 pr-1 cursor-pointer"
               title="Click to expand player"
             >
-              {/* Music / Device Indicator */}
+              {/* Music / Sound Controls Indicator */}
               <div
-                className="flex items-center gap-1.5 mb-1 text-white/70 hover:text-white transition-colors"
+                className="flex items-center gap-1.5 mb-1 text-white/75 hover:text-white transition-colors"
                 onClick={(e) => {
                   e.stopPropagation()
-                  setIsOutputMenuOpen(!isOutputMenuOpen)
+                  setIsSoundModalOpen(true)
                 }}
-                title="Select output device"
+                title="Open 5-Band Equalizer & Sleep Timer"
               >
                 <RaiwaveIcon size={16} />
                 <span className="text-[12px] font-medium tracking-wide truncate">
-                  {selectedOutput}
+                  RAIWAVE Audio
                 </span>
               </div>
 
@@ -314,16 +238,17 @@ export const AndroidMediaNotificationCard: React.FC = () => {
               <div className="flex-1 flex flex-col justify-between min-w-0 h-24 sm:h-28 pr-0.5">
                 {/* Header: Device Indicator + Collapse Chevron */}
                 <div className="flex items-center justify-between">
-                  {/* Output indicator / device button */}
+                  {/* Sound stage EQ & Timer trigger */}
                   <button
-                    onClick={() => setIsOutputMenuOpen(!isOutputMenuOpen)}
+                    onClick={() => setIsSoundModalOpen(true)}
                     className="flex items-center gap-1.5 text-white/75 hover:text-white transition-colors group cursor-pointer"
-                    title="Select audio output"
+                    title="Open Equalizer & Sleep Timer"
                   >
                     <RaiwaveIcon size={16} />
                     <span className="text-[12px] sm:text-[13px] font-medium tracking-wide truncate max-w-[140px]">
-                      {selectedOutput}
+                      {sleepTimerRemainingSec !== null ? 'RAIWAVE • Timer' : 'RAIWAVE Audio'}
                     </span>
+                    <Sliders className="w-3.5 h-3.5 text-[#A78BFA]" />
                   </button>
 
                   {/* Collapse Chevron Up (^) & Close */}
@@ -553,6 +478,8 @@ export const AndroidMediaNotificationCard: React.FC = () => {
           </div>
         )}
       </div>
+
+      <SoundControlsModal isOpen={isSoundModalOpen} onClose={() => setIsSoundModalOpen(false)} />
     </div>
   )
 }

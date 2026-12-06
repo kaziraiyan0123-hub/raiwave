@@ -16,54 +16,56 @@ import { usePlayer } from '../../context/PlayerContext'
 import { GENRE_CATEGORIES, SAMPLE_TRACKS } from '../../data/musicData'
 
 export const ExploreView: React.FC = () => {
-  const { playTrack, setSearchQuery, navigateTo, playMoodStation } = usePlayer()
+  const { playTrack, setSearchQuery, navigateTo, playMoodStation, realtimeTopTracks } = usePlayer()
+
+  const trendingList = realtimeTopTracks.length > 0 ? realtimeTopTracks.slice(0, 8) : SAMPLE_TRACKS.slice(0, 6)
 
   const MOOD_COLLECTIONS = [
     {
       title: 'Midnight Drive',
       subtitle: 'Atmospheric synths and nighttime basslines',
       icon: Moon,
-      gradient: 'from-blue-600 via-indigo-900 to-[#0B0D13]',
+      gradient: 'from-violet-700 via-indigo-950 to-[#08090F]',
       tag: 'Synthwave',
-      vibeColor: '#6366F1',
+      vibeColor: '#8B5CF6',
     },
     {
       title: 'Energy Boost',
       subtitle: 'High-octane anthems to supercharge your day',
       icon: Zap,
-      gradient: 'from-amber-500 via-rose-700 to-[#0B0D13]',
+      gradient: 'from-amber-500/80 via-rose-800 to-[#08090F]',
       tag: 'Pop',
       vibeColor: '#F59E0B',
     },
     {
       title: 'Deep Focus & Lofi',
-      subtitle: 'Mellow beats for studying and coding',
+      subtitle: 'Mellow beats for studying and late-night work',
       icon: Headphones,
-      gradient: 'from-emerald-600 via-teal-900 to-[#0B0D13]',
+      gradient: 'from-cyan-600/80 via-slate-900 to-[#08090F]',
       tag: 'Lo-Fi',
-      vibeColor: '#10B981',
+      vibeColor: '#06B6D4',
     },
     {
       title: 'Workout & Power',
       subtitle: 'Heavy beats and pulse-pounding rhythms',
       icon: Dumbbell,
-      gradient: 'from-red-600 via-orange-800 to-[#0B0D13]',
+      gradient: 'from-red-600/80 via-purple-950 to-[#08090F]',
       tag: 'Hip-Hop',
       vibeColor: '#EF4444',
     },
     {
-      title: 'Melancholy & Blues',
-      subtitle: 'Soulful chords and deep emotions',
+      title: 'Bangla Acoustic',
+      subtitle: 'Soulful Bengali melodies and timeless band tracks',
       icon: HeartHandshake,
-      gradient: 'from-purple-700 via-slate-900 to-[#0B0D13]',
-      tag: 'Blues',
-      vibeColor: '#8B5CF6',
+      gradient: 'from-purple-700 via-slate-900 to-[#08090F]',
+      tag: 'Bangla',
+      vibeColor: '#A78BFA',
     },
     {
       title: 'Live Frequencies',
-      subtitle: 'Concerts, stadiums, and acoustic sessions',
+      subtitle: 'Stadium anthems, indie rock, and guitar riffs',
       icon: Radio,
-      gradient: 'from-teal-500 via-cyan-800 to-[#0B0D13]',
+      gradient: 'from-teal-600/80 via-cyan-950 to-[#08090F]',
       tag: 'Rock',
       vibeColor: '#14B8A6',
     },
@@ -71,21 +73,21 @@ export const ExploreView: React.FC = () => {
       title: 'Romantic & Soul',
       subtitle: 'Intimate melodies and heartfelt serenades',
       icon: Heart,
-      gradient: 'from-rose-600 via-pink-900 to-[#0B0D13]',
-      tag: 'Soul',
+      gradient: 'from-rose-600/80 via-pink-950 to-[#08090F]',
+      tag: 'Romantic',
       vibeColor: '#EC4899',
     },
     {
-      title: 'Chill & Relax',
+      title: 'Chill & Unwind',
       subtitle: 'Calm soundscapes and acoustic warmth',
       icon: Sparkles,
-      gradient: 'from-sky-600 via-blue-900 to-[#0B0D13]',
+      gradient: 'from-sky-600/80 via-blue-950 to-[#08090F]',
       tag: 'Acoustic',
       vibeColor: '#0EA5E9',
     },
   ]
 
-  const handleLaunchMood = (mood: typeof MOOD_COLLECTIONS[0], e?: React.MouseEvent) => {
+  const handleLaunchMood = (mood: (typeof MOOD_COLLECTIONS)[0], e?: React.MouseEvent) => {
     if (e) e.stopPropagation()
     playMoodStation(mood.title, mood.tag)
   }
@@ -96,28 +98,28 @@ export const ExploreView: React.FC = () => {
   }
 
   return (
-    <div className="p-4 sm:p-6 space-y-8 select-none pb-40 md:pb-24 max-w-7xl mx-auto">
+    <div className="p-4 sm:p-6 space-y-8 select-none pb-44 md:pb-24 max-w-7xl mx-auto">
       {/* Header */}
       <div className="flex flex-col gap-1">
-        <div className="inline-flex items-center gap-2 text-xs font-bold text-[#8B5CF6] font-heading">
+        <div className="inline-flex items-center gap-2 text-xs font-bold text-[#A78BFA] font-heading">
           <Compass className="w-4 h-4" />
           <span>EXPLORE FREQUENCIES</span>
         </div>
         <h1 className="text-3xl sm:text-4xl font-black text-white font-heading tracking-tight">
-          Browse All Music & Moods
+          Browse Music & Moods
         </h1>
         <p className="text-xs sm:text-sm text-[#94A3B8]">
-          Discover curated soundscapes, live mood stations, and global genres tailored to your taste.
+          Discover live mood stations, multilingual scenes, and genres tailored to your listening rhythm.
         </p>
       </div>
 
-      {/* Moods & Vibes Section (Fixed with real Mood Radio launch) */}
+      {/* Moods & Vibes */}
       <section className="space-y-4">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Flame className="w-4 h-4 text-[#8B5CF6]" />
             <h2 className="text-xl font-bold text-white font-heading tracking-tight">
-              Curated Mood Stations & Vibes
+              Mood Stations
             </h2>
           </div>
           <span className="text-xs text-[#94A3B8]">Tap play to launch station</span>
@@ -132,7 +134,6 @@ export const ExploreView: React.FC = () => {
                 onClick={() => handleLaunchMood(mood)}
                 className={`p-5 rounded-3xl bg-gradient-to-br ${mood.gradient} cursor-pointer shadow-xl hover:scale-[1.02] active:scale-[0.98] transition-all duration-300 relative overflow-hidden group border border-white/10 flex flex-col justify-between h-40`}
               >
-                {/* Top Badge & Play Trigger */}
                 <div className="relative z-10 flex items-center justify-between">
                   <span className="p-2.5 rounded-2xl bg-black/40 backdrop-blur-md text-white border border-white/10 shadow-sm">
                     <Icon className="w-5 h-5" />
@@ -140,25 +141,21 @@ export const ExploreView: React.FC = () => {
 
                   <button
                     onClick={(e) => handleLaunchMood(mood, e)}
-                    className="w-10 h-10 rounded-full bg-[#8B5CF6] text-[#0B0D13] flex items-center justify-center shadow-lg shadow-black/50 hover:scale-110 active:scale-95 transition-transform"
+                    className="w-10 h-10 rounded-full bg-[#8B5CF6] text-white flex items-center justify-center shadow-lg shadow-black/50 hover:scale-110 active:scale-95 transition-transform cursor-pointer"
                     title={`Play ${mood.title} station`}
                   >
-                    <Play className="w-4 h-4 fill-[#0B0D13] ml-0.5" />
+                    <Play className="w-4 h-4 fill-white ml-0.5" />
                   </button>
                 </div>
 
-                {/* Bottom Details */}
                 <div className="relative z-10">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-[#8B5CF6] font-mono">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-[#A78BFA] font-mono">
                     {mood.tag} Frequency
                   </span>
-                  <h3 className="text-lg font-black text-white font-heading truncate">
-                    {mood.title}
-                  </h3>
+                  <h3 className="text-lg font-black text-white font-heading truncate">{mood.title}</h3>
                   <p className="text-xs text-white/80 line-clamp-1 mt-0.5">{mood.subtitle}</p>
                 </div>
 
-                {/* Ambient Glow */}
                 <div
                   className="absolute -bottom-8 -right-8 w-28 h-28 rounded-full blur-2xl pointer-events-none opacity-40 group-hover:opacity-70 transition-opacity"
                   style={{ backgroundColor: mood.vibeColor }}
@@ -169,18 +166,16 @@ export const ExploreView: React.FC = () => {
         </div>
       </section>
 
-      {/* All Genres Grid */}
+      {/* Genres Grid */}
       <section className="space-y-4">
-        <h2 className="text-xl font-bold text-white font-heading tracking-tight">
-          Explore by Genre
-        </h2>
+        <h2 className="text-xl font-bold text-white font-heading tracking-tight">Explore by Genre</h2>
 
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
           {GENRE_CATEGORIES.map((genre) => (
             <div
               key={genre.id}
               onClick={() => handleExploreTag(genre.name)}
-              className="p-5 rounded-2xl bg-[#12141D] hover:bg-[#181B27] border border-white/5 hover:border-[#8B5CF6]/30 cursor-pointer transition-all duration-200 group flex flex-col justify-between h-32 relative overflow-hidden shadow-md"
+              className="p-5 rounded-2xl bg-[#0F111A] hover:bg-[#161926] border border-white/5 hover:border-[#8B5CF6]/30 cursor-pointer transition-all duration-200 group flex flex-col justify-between h-32 relative overflow-hidden shadow-md"
             >
               <div
                 className="w-3 h-3 rounded-full shadow-[0_0_10px_currentColor]"
@@ -188,10 +183,10 @@ export const ExploreView: React.FC = () => {
               />
 
               <div className="relative z-10">
-                <h4 className="text-base font-bold text-white font-heading group-hover:text-[#8B5CF6] transition-colors">
+                <h4 className="text-base font-bold text-white font-heading group-hover:text-[#A78BFA] transition-colors">
                   {genre.name}
                 </h4>
-                <span className="text-[11px] text-[#94A3B8]">Discover hits</span>
+                <span className="text-[11px] text-[#94A3B8]">Browse live hits</span>
               </div>
 
               <div
@@ -203,31 +198,32 @@ export const ExploreView: React.FC = () => {
         </div>
       </section>
 
-      {/* Instant Trending Quick Play */}
+      {/* Live Trending Quick Play */}
       <section className="space-y-4">
-        <h2 className="text-xl font-bold text-white font-heading tracking-tight">
-          Trending Tracks Right Now
-        </h2>
+        <div className="flex items-center justify-between">
+          <h2 className="text-xl font-bold text-white font-heading tracking-tight">
+            {realtimeTopTracks.length > 0 ? 'Live Trending Right Now' : 'Featured Quick Picks'}
+          </h2>
+          <span className="text-xs text-[#94A3B8]">
+            {realtimeTopTracks.length > 0 ? 'Updated from live chart feeds' : 'Offline catalog'}
+          </span>
+        </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          {SAMPLE_TRACKS.slice(0, 6).map((track) => (
+          {trendingList.map((track) => (
             <div
               key={track.id}
-              onClick={() => playTrack(track, SAMPLE_TRACKS)}
-              className="flex items-center gap-3 p-3 rounded-xl bg-[#12141D]/60 hover:bg-[#181B27] border border-white/5 cursor-pointer transition-all group"
+              onClick={() => playTrack(track, trendingList)}
+              className="flex items-center gap-3 p-3 rounded-xl bg-[#0F111A] hover:bg-[#161926] border border-white/5 cursor-pointer transition-all group"
             >
-              <img
-                src={track.coverUrl}
-                alt={track.title}
-                className="w-12 h-12 rounded-xl object-cover shadow"
-              />
+              <img src={track.coverUrl} alt={track.title} className="w-12 h-12 rounded-xl object-cover shadow" />
               <div className="flex flex-col min-w-0 flex-1">
-                <span className="text-xs sm:text-sm font-semibold text-white font-heading truncate group-hover:text-[#8B5CF6] transition-colors">
+                <span className="text-xs sm:text-sm font-semibold text-white font-heading truncate group-hover:text-[#A78BFA] transition-colors">
                   {track.title}
                 </span>
                 <span className="text-[11px] text-[#94A3B8] truncate">{track.artist}</span>
               </div>
-              <span className="text-[10px] font-bold text-[#8B5CF6] uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#8B5CF6]/10 border border-[#8B5CF6]/20">
+              <span className="text-[10px] font-bold text-[#A78BFA] uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#8B5CF6]/10 border border-[#8B5CF6]/20">
                 {track.genre}
               </span>
             </div>

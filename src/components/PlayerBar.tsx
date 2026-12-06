@@ -19,9 +19,11 @@ import {
   ArrowDownToLine,
   CheckCircle2,
   Activity,
+  Sliders,
 } from 'lucide-react'
 import { usePlayer } from '../context/PlayerContext'
 import { EqualizerBars } from './EqualizerBars'
+import { SoundControlsModal } from './SoundControlsModal'
 
 export const PlayerBar: React.FC = () => {
   const {
@@ -59,9 +61,11 @@ export const PlayerBar: React.FC = () => {
     isDedicatedVisualizerOpen,
     openDedicatedVisualizer,
     closeDedicatedVisualizer,
+    sleepTimerRemainingSec,
   } = usePlayer()
 
   const [isFullscreen, setIsFullscreen] = useState(false)
+  const [isSoundModalOpen, setIsSoundModalOpen] = useState(false)
 
   if (!currentTrack) return null
 
@@ -354,6 +358,22 @@ export const PlayerBar: React.FC = () => {
           <ListMusic className="w-4 h-4" />
         </button>
 
+        {/* Equalizer & Sleep Timer Toggle */}
+        <button
+          onClick={() => setIsSoundModalOpen(true)}
+          title="Equalizer & Sleep Timer"
+          className={`relative p-1.5 rounded-xl transition-all hover:scale-105 active:scale-95 cursor-pointer ${
+            isSoundModalOpen || sleepTimerRemainingSec !== null
+              ? 'text-[#67E8F9] bg-[#06B6D4]/15 border border-[#06B6D4]/30'
+              : 'text-[#94A3B8] hover:text-white'
+          }`}
+        >
+          <Sliders className="w-4 h-4" />
+          {sleepTimerRemainingSec !== null && (
+            <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-[#06B6D4]" />
+          )}
+        </button>
+
         {/* Visualizer Toggle */}
         <button
           onClick={() => (isDedicatedVisualizerOpen ? closeDedicatedVisualizer() : openDedicatedVisualizer())}
@@ -414,6 +434,8 @@ export const PlayerBar: React.FC = () => {
           {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
         </button>
       </div>
+
+      <SoundControlsModal isOpen={isSoundModalOpen} onClose={() => setIsSoundModalOpen(false)} />
     </footer>
   )
 }

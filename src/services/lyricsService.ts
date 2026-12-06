@@ -12,8 +12,24 @@ interface LrcLibResponse {
   syncedLyrics?: string
 }
 
+export interface LyricsFetchResult {
+  lines: LyricLine[]
+  isSynced: boolean
+  plainText: string | null
+  source: 'lrclib-synced' | 'lrclib-plain' | 'none'
+}
+
 // In-memory cache for fast repeat lookups
-const lyricsCache = new Map<string, LyricLine[]>()
+const lyricsCache = new Map<string, LyricsFetchResult>()
+
+function normLyricMeta(s: string): string {
+  return s
+    .toLowerCase()
+    .replace(/\([^)]*\)|\[[^\]]*\]|feat\..*|ft\..*|official.*|audio.*|video.*/gi, ' ')
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
 
 /**
  * Parses LRC format synced lyrics string into LyricLine array
@@ -46,38 +62,23 @@ export function parseLrc(lrcText: string): LyricLine[] {
   return result.sort((a, b) => a.time - b.time)
 }
 
-/**
- * Generates an intelligent rhythmic synchronized lyric sequence if no synced lyrics exist
- */
-function generateFallbackLyrics(title: string, artist: string, durationSec: number): LyricLine[] {
-  const duration = durationSec > 0 ? durationSec : 200
-  const beatInterval = Math.max(8, Math.floor(duration / 12))
-
-  return [
-    { time: 2, text: `♪ ${title} ♪` },
-    { time: 6, text: `Performing artist: ${artist}` },
-    { time: 6 + beatInterval, text: `[Intro — Atmospheric Frequencies]` },
-    { time: 6 + beatInterval * 2, text: `Feel the rhythm vibrating through the soundscape...` },
-    { time: 6 + beatInterval * 3, text: `Every frequency tuned in studio lossless quality` },
-    { time: 6 + beatInterval * 4, text: `[Chorus — Vocal Resonance]` },
-    { time: 6 + beatInterval * 5, text: `Singing ${title} with pure sonic energy` },
-    { time: 6 + beatInterval * 6, text: `Immerse yourself into the music` },
-    { time: 6 + beatInterval * 7, text: `[Instrumental Bridge — High Definition Waves]` },
-    { time: 6 + beatInterval * 8, text: `The beat intensifies...` },
-    { time: 6 + beatInterval * 9, text: `[Final Chorus]` },
-    { time: 6 + beatInterval * 10, text: `Echoes of ${title} fading into the night` },
-    { time: Math.max(duration - 6, 6 + beatInterval * 11), text: `♪ RAIWAVE Lossless Audio Stream ♪` },
-  ]
+function parsePlainLyrics(plainText: string): LyricLine[] {
+  return plainText
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .map((text) => ({ time: -1, text }))
 }
 
 /**
- * Fetches live synchronized lyrics for any song worldwide using LRCLIB API
+ * Fetches genuine synchronized or plain lyrics from LRCLIB API.
+ * Never fabricates placeholder lyrics or artificial timestamps.
  */
 export async function fetchLiveLyrics(
   title: string,
   artist: string,
   durationSec: number = 200
-): Promise<LyricLine[]> {
+): Promise<LyricsFetchResult> {
   const cleanTitle = title.replace(/\([^)]*\)|\[[^\]]*\]|feat\..*|ft\..*|official.*|audio.*|video.*/gi, '').trim()
   const cleanArtist = artist.replace(/\([^)]*\)|\[[^\]]*\]/gi, '').trim()
   const cacheKey = `${cleanArtist.toLowerCase()}:::${cleanTitle.toLowerCase()}`
@@ -89,41 +90,79 @@ export async function fetchLiveLyrics(
   try {
     // 1. Try exact match from LRCLIB
     const url = `https://lrclib.net/api/get?artist_name=${encodeURIComponent(cleanArtist)}&track_name=${encodeURIComponent(cleanTitle)}&duration=${Math.round(durationSec)}`
-    const controller = new AbortController()
-    const timeout = setTimeout(() => controller.abort(), 4000)
-
-    const res = await fetch(url, { signal: controller.signal })
-    clearTimeout(timeout)
+    const res = await fetch(url, { signal: AbortSignal.timeout(4000) })
 
     if (res.ok) {
       const data: LrcLibResponse = await res.json()
       if (data.syncedLyrics) {
         const parsed = parseLrc(data.syncedLyrics)
         if (parsed.length > 0) {
-          lyricsCache.set(cacheKey, parsed)
-          return parsed
+          const out: LyricsFetchResult = {
+            lines: parsed,
+            isSynced: true,
+            plainText: data.plainLyrics?.trim() || null,
+            source: 'lrclib-synced',
+          }
+          lyricsCache.set(cacheKey, out)
+          return out
         }
+      }
+      if (data.plainLyrics && data.plainLyrics.trim()) {
+        const out: LyricsFetchResult = {
+          lines: parsePlainLyrics(data.plainLyrics),
+          isSynced: false,
+          plainText: data.plainLyrics.trim(),
+          source: 'lrclib-plain',
+        }
+        lyricsCache.set(cacheKey, out)
+        return out
       }
     }
 
-    // 2. Try search match if exact match missed
+    // 2. Try strict search match on LRCLIB (verify artist and title genuinely match)
     const searchUrl = `https://lrclib.net/api/search?q=${encodeURIComponent(`${cleanTitle} ${cleanArtist}`)}`
-    const searchController = new AbortController()
-    const searchTimeout = setTimeout(() => searchController.abort(), 4000)
-
-    const searchRes = await fetch(searchUrl, { signal: searchController.signal })
-    clearTimeout(searchTimeout)
+    const searchRes = await fetch(searchUrl, { signal: AbortSignal.timeout(4000) })
 
     if (searchRes.ok) {
       const items: LrcLibResponse[] = await searchRes.json()
       if (Array.isArray(items) && items.length > 0) {
-        const withSynced = items.find((item) => item.syncedLyrics)
-        if (withSynced && withSynced.syncedLyrics) {
+        const targetTitle = normLyricMeta(cleanTitle || title)
+        const targetArtist = normLyricMeta(cleanArtist || artist)
+        const verifiedMatches = items.filter((item) => {
+          const tNorm = normLyricMeta(item.trackName || item.name || '')
+          const aNorm = normLyricMeta(item.artistName || '')
+          const titleOk =
+            targetTitle.length >= 2 && (tNorm.includes(targetTitle) || targetTitle.includes(tNorm))
+          const artistOk =
+            targetArtist.length < 2 || aNorm.includes(targetArtist) || targetArtist.includes(aNorm)
+          return titleOk && artistOk
+        })
+
+        const withSynced = verifiedMatches.find((item) => item.syncedLyrics)
+        if (withSynced?.syncedLyrics) {
           const parsed = parseLrc(withSynced.syncedLyrics)
           if (parsed.length > 0) {
-            lyricsCache.set(cacheKey, parsed)
-            return parsed
+            const out: LyricsFetchResult = {
+              lines: parsed,
+              isSynced: true,
+              plainText: withSynced.plainLyrics?.trim() || null,
+              source: 'lrclib-synced',
+            }
+            lyricsCache.set(cacheKey, out)
+            return out
           }
+        }
+
+        const withPlain = verifiedMatches.find((item) => item.plainLyrics && item.plainLyrics.trim())
+        if (withPlain?.plainLyrics) {
+          const out: LyricsFetchResult = {
+            lines: parsePlainLyrics(withPlain.plainLyrics),
+            isSynced: false,
+            plainText: withPlain.plainLyrics.trim(),
+            source: 'lrclib-plain',
+          }
+          lyricsCache.set(cacheKey, out)
+          return out
         }
       }
     }
@@ -131,8 +170,13 @@ export async function fetchLiveLyrics(
     console.warn('Live lyrics fetch note:', err)
   }
 
-  // 3. Fallback to generated rhythmic lyrics
-  const fallback = generateFallbackLyrics(cleanTitle || title, cleanArtist || artist, durationSec)
-  lyricsCache.set(cacheKey, fallback)
-  return fallback
+  // 3. Honest unavailable state — never fabricate lyrics
+  const emptyResult: LyricsFetchResult = {
+    lines: [],
+    isSynced: false,
+    plainText: null,
+    source: 'none',
+  }
+  lyricsCache.set(cacheKey, emptyResult)
+  return emptyResult
 }

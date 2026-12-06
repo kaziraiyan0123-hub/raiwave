@@ -105,7 +105,6 @@ export const MobileTopBar: React.FC = () => {
             </div>
             <input
               type="text"
-              autoFocus
               placeholder="Search songs, artists, links..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}

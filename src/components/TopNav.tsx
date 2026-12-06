@@ -13,6 +13,8 @@ export const TopNav: React.FC = () => {
   const {
     currentView,
     navigateTo,
+    goBack,
+    canGoBack,
     searchQuery,
     setSearchQuery,
     playCustomUrlOrId,
@@ -41,19 +43,20 @@ export const TopNav: React.FC = () => {
     <header className="hidden md:flex h-16 px-6 items-center justify-between sticky top-0 z-30 bg-[#0B0D13]/85 backdrop-blur-xl border-b border-white/5 select-none">
       {/* Navigation History & Search */}
       <div className="flex items-center gap-4 flex-1 max-w-xl">
-        {/* Back/Forward buttons */}
+        {/* Back/Forward navigation */}
         <div className="flex items-center gap-2">
           <button
-            onClick={() => navigateTo('home')}
-            className="w-8 h-8 rounded-full bg-[#12141D] hover:bg-[#181B27] border border-white/5 flex items-center justify-center text-[#94A3B8] hover:text-white transition-all active:scale-95"
-            title="Go to Home"
+            onClick={goBack}
+            disabled={!canGoBack}
+            className="w-8 h-8 rounded-full bg-[#0F111A] hover:bg-[#161926] disabled:opacity-40 disabled:cursor-not-allowed border border-white/10 flex items-center justify-center text-[#94A3B8] hover:text-white transition-all active:scale-95 cursor-pointer"
+            title={canGoBack ? 'Go Back' : 'Home'}
           >
             <ChevronLeft className="w-4 h-4" />
           </button>
           <button
-            className="w-8 h-8 rounded-full bg-[#12141D]/40 border border-white/5 flex items-center justify-center text-white/20 cursor-not-allowed"
-            title="Next"
-            disabled
+            onClick={() => navigateTo('home')}
+            className="w-8 h-8 rounded-full bg-[#0F111A] hover:bg-[#161926] border border-white/10 flex items-center justify-center text-[#94A3B8] hover:text-white transition-all active:scale-95 cursor-pointer"
+            title="Home"
           >
             <ChevronRight className="w-4 h-4" />
           </button>

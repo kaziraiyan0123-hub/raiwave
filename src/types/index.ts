@@ -27,6 +27,20 @@ export interface Track {
   isOfflineAvailable?: boolean
 }
 
+export interface Album {
+  id: string
+  collectionId?: number
+  title: string
+  artist: string
+  coverUrl: string
+  year: number
+  trackCount?: number
+  releaseType?: 'album' | 'ep' | 'single'
+  genre?: string
+  tracks: Track[]
+  color: string
+}
+
 export interface Playlist {
   id: string
   name: string
@@ -36,16 +50,8 @@ export interface Playlist {
   owner: string
   color: string
   isCustom?: boolean
-}
-
-export interface Album {
-  id: string
-  title: string
-  artist: string
-  coverUrl: string
-  year: number
-  tracks: Track[]
-  color: string
+  createdAt?: number
+  updatedAt?: number
 }
 
 export interface Artist {

@@ -1,6 +1,11 @@
-import type { Track } from '../types'
+import type { Track, Album, Artist } from '../types'
 import { SAMPLE_TRACKS } from '../data/musicData'
 import { getNetworkState, getOptimizedArtworkUrl } from '../utils/networkImage'
+
+export interface DiscoverySearchResults {
+  artists: Array<Pick<Artist, 'id' | 'name' | 'avatarUrl' | 'genre' | 'isVerified'>>
+  albums: Album[]
+}
 
 interface MemoryCacheEntry {
   tracks: Track[]
@@ -17,13 +22,13 @@ const PERSISTED_SEARCH_CACHE_KEY = 'raiwave_search_cache_v1'
 const SEARCH_CACHE_TTL_MS = 1000 * 60 * 60 * 6 // 6 hours
 
 /**
- * Unicode-aware keyword extraction preserving Latin, Bengali (\u0980-\u09FF), and Devanagari (\u0900-\u097F).
+ * Unicode-aware keyword extraction preserving Latin, Bengali, Devanagari, and all international scripts.
  */
 export function extractSearchKeywords(query: string): string[] {
   return query
     .toLowerCase()
     .split(/[\s|•\-_,/()[\]]+/)
-    .map((w) => w.replace(/[^a-z0-9\u0980-\u09FF\u0900-\u097F]/g, ''))
+    .map((w) => w.replace(/[^\p{L}\p{N}\p{M}]/gu, ''))
     .filter((w) => w.length >= 2)
 }
 
@@ -315,10 +320,57 @@ export async function searchGlobalMusic(query: string, signal?: AbortSignal): Pr
     return finalSlice
   }
 
-  // Local catalog exact keyword match last resort before returning empty
-  const localMatches = SAMPLE_TRACKS.filter((t) => {
-    const hay = `${t.title} ${t.artist} ${t.album} ${t.genre}`.toLowerCase()
-    return matchesQueryKeywordsStrict(hay, keywords)
-  })
-  return localMatches
+  // Offline / no-network local fallback
+  if (!net.isOnline) {
+    const localMatches = SAMPLE_TRACKS.filter((t) => {
+      const hay = `${t.title} ${t.artist} ${t.album} ${t.genre}`.toLowerCase()
+      return matchesQueryKeywordsStrict(hay, keywords)
+    })
+    return localMatches
+  }
+  return []
+}
+
+const discoveryCache = new Map<string, { ts: number; data: DiscoverySearchResults }>()
+
+/**
+ * Searches real global artists and albums via /api/yt-artist discovery mode.
+ */
+export async function searchGlobalArtistsAndAlbums(
+  query: string,
+  signal?: AbortSignal
+): Promise<DiscoverySearchResults> {
+  const cleanQuery = query.trim()
+  if (!cleanQuery || !getNetworkState().isOnline) return { artists: [], albums: [] }
+
+  const key = cleanQuery.toLowerCase()
+  const cached = discoveryCache.get(key)
+  if (cached && Date.now() - cached.ts < 1000 * 60 * 15) {
+    return cached.data
+  }
+
+  const endpoints = [
+    `/api/yt-artist?search=${encodeURIComponent(cleanQuery)}`,
+    `https://raiwave.vercel.app/api/yt-artist?search=${encodeURIComponent(cleanQuery)}`,
+  ]
+  for (const ep of endpoints) {
+    if (signal?.aborted) break
+    try {
+      const res = await fetch(ep, { signal: signal || AbortSignal.timeout(4500) })
+      if (res.ok) {
+        const json = (await res.json()) as Partial<DiscoverySearchResults>
+        const out: DiscoverySearchResults = {
+          artists: Array.isArray(json.artists) ? json.artists : [],
+          albums: Array.isArray(json.albums) ? json.albums : [],
+        }
+        if (out.artists.length > 0 || out.albums.length > 0) {
+          discoveryCache.set(key, { ts: Date.now(), data: out })
+          return out
+        }
+      }
+    } catch {
+      if (signal?.aborted) break
+    }
+  }
+  return { artists: [], albums: [] }
 }

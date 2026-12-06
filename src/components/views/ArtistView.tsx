@@ -13,6 +13,7 @@ import {
 } from 'lucide-react'
 import { usePlayer } from '../../context/PlayerContext'
 import { artistService } from '../../services/artistService'
+import { searchGlobalMusic } from '../../services/musicSearch'
 import { EqualizerBars } from '../EqualizerBars'
 
 export const ArtistView: React.FC = () => {
@@ -92,18 +93,37 @@ export const ArtistView: React.FC = () => {
     showToast(`Shuffling tracks by ${selectedArtist.name}`)
   }
 
-  const handleArtistRadio = () => {
+  const handleArtistRadio = async () => {
     if (tracks.length === 0) return
-    const radioTracks = [...tracks]
-    if (selectedArtist.relatedArtists) {
-      // Add a mix of related artists if available
+    showToast(`Building ${selectedArtist.name} Radio...`)
+    const seedTracks = [...tracks]
+    try {
+      const relatedNames = (selectedArtist.relatedArtists || []).slice(0, 2).map((r) => r.name)
+      const radioQuery =
+        relatedNames.length > 0
+          ? `${relatedNames[0]} official audio`
+          : `${selectedArtist.genre || selectedArtist.name} indie hits`
+      const extraTracks = await searchGlobalMusic(radioQuery)
+      const seen = new Set(seedTracks.map((t) => t.id))
+      const blended: typeof seedTracks = []
+      const filteredExtra = extraTracks.filter(
+        (t) => !seen.has(t.id) && t.title.toLowerCase() !== seedTracks[0]?.title.toLowerCase()
+      )
+      const maxLen = Math.max(seedTracks.length, filteredExtra.length)
+      for (let i = 0; i < maxLen; i++) {
+        if (seedTracks[i]) blended.push(seedTracks[i])
+        if (filteredExtra[i]) blended.push(filteredExtra[i])
+      }
+      playTrack(blended[0], blended)
+      showToast(`Started ${selectedArtist.name} Radio (${blended.length} tracks)`)
+    } catch {
+      playTrack(seedTracks[0], seedTracks)
+      showToast(`Started ${selectedArtist.name} Radio`)
     }
-    playTrack(radioTracks[0], radioTracks)
-    showToast(`Started ${selectedArtist.name} Radio`)
   }
 
   const handleToggleFollow = () => {
-    const next = artistService.toggleFollow(selectedArtist.id)
+    const next = artistService.toggleFollow(selectedArtist)
     setIsFollowing(next)
     showToast(next ? `Following ${selectedArtist.name}` : `Unfollowed ${selectedArtist.name}`)
   }
@@ -511,12 +531,18 @@ export const ArtistView: React.FC = () => {
                   onClick={() => openArtist(rel.name)}
                   className="p-3 rounded-2xl bg-[#12141D] hover:bg-[#181B27] border border-white/5 cursor-pointer group transition-all hover:-translate-y-1 text-center shadow-lg"
                 >
-                  <img
-                    src={rel.avatarUrl}
-                    alt={rel.name}
-                    loading="lazy"
-                    className="w-20 h-20 mx-auto rounded-full object-cover mb-2 shadow group-hover:scale-105 transition-transform border border-purple-500/20"
-                  />
+                  {rel.avatarUrl ? (
+                    <img
+                      src={rel.avatarUrl}
+                      alt={rel.name}
+                      loading="lazy"
+                      className="w-20 h-20 mx-auto rounded-full object-cover mb-2 shadow group-hover:scale-105 transition-transform border border-purple-500/20"
+                    />
+                  ) : (
+                    <div className="w-20 h-20 mx-auto rounded-full bg-purple-600/20 border border-purple-500/30 flex items-center justify-center text-white font-black text-xl mb-2 shadow">
+                      {rel.name.charAt(0).toUpperCase()}
+                    </div>
+                  )}
                   <h4 className="text-xs sm:text-sm font-bold text-white font-display truncate group-hover:text-purple-400 transition-colors">
                     {rel.name}
                   </h4>

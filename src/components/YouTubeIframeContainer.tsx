@@ -46,7 +46,7 @@ export const YouTubeIframeContainer: React.FC = () => {
       {isVisible && (
         <div className="bg-[#1B232E] px-3 py-1.5 flex items-center justify-between text-xs font-semibold text-white/90 border-b border-[#202A34] select-none">
           <div className="flex items-center gap-2 truncate">
-            <Tv className="w-3.5 h-3.5 text-[#B6F36B]" />
+            <Tv className="w-3.5 h-3.5 text-[#A78BFA]" />
             <span className="truncate font-display text-white">RAIWAVE Visualizer</span>
           </div>
           <div className="flex items-center gap-1">

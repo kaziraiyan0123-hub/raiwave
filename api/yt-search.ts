@@ -31,8 +31,8 @@ function parseRunText(runs?: Run[]): string {
 function extractKeywords(str: string): string[] {
   return str
     .toLowerCase()
-    .split(/[\s|•\-_,()]+/)
-    .map((w) => w.replace(/[^a-z0-9\u0980-\u09FF]/g, ''))
+    .split(/[\s|•\-_,/()[\]]+/)
+    .map((w) => w.replace(/[^\p{L}\p{N}\p{M}]/gu, ''))
     .filter((w) => w.length >= 2)
 }
 
@@ -257,18 +257,24 @@ export default async function handler(req: any, res: any) {
     scanItems(data)
 
     // 3. Strict Relevance & Quality Filter
-    // Discard non-music items (talks, sermons, lectures, news)
+    // Discard non-music items (talks, sermons, lectures, news, reactions, podcasts)
+    const queryLower = query.toLowerCase()
+    const wantsTalk = ['interview', 'podcast', 'news', 'reaction', 'tutorial'].some((k) =>
+      queryLower.includes(k)
+    )
     const validMusicTracks = tracks.filter((t) => {
       const titleLower = t.title.toLowerCase()
       if (
-        titleLower.includes('news') ||
-        titleLower.includes('পুরস্কার') ||
-        titleLower.includes('দোয়া') ||
-        titleLower.includes('ওয়াজ') ||
-        titleLower.includes('talk show') ||
-        titleLower.includes('interview') ||
-        titleLower.includes('podcast') ||
-        titleLower.includes('behind the fame')
+        !wantsTalk &&
+        (titleLower.includes('news') ||
+          titleLower.includes('পুরস্কার') ||
+          titleLower.includes('দোয়া') ||
+          titleLower.includes('ওয়াজ') ||
+          titleLower.includes('talk show') ||
+          titleLower.includes('interview') ||
+          titleLower.includes('podcast') ||
+          titleLower.includes('reaction') ||
+          titleLower.includes('behind the fame'))
       ) {
         return false
       }

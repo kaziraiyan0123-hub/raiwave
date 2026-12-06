@@ -306,8 +306,28 @@ public class MainActivity extends AppCompatActivity {
 
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, String url) {
-                view.loadUrl(url);
-                return true;
+                if (url == null || url.isEmpty()) return false;
+                try {
+                    Uri uri = Uri.parse(url);
+                    String host = uri.getHost() != null ? uri.getHost().toLowerCase() : "";
+                    if (host.contains("raiwave.vercel.app") ||
+                        host.contains("youtube.com") ||
+                        host.contains("youtube-nocookie.com") ||
+                        host.contains("youtu.be") ||
+                        host.contains("googlevideo.com") ||
+                        host.contains("raiwave-offline.local") ||
+                        url.startsWith("data:") ||
+                        url.startsWith("blob:")) {
+                        return false;
+                    }
+                    Intent intent = new Intent(Intent.ACTION_VIEW, uri);
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(intent);
+                    return true;
+                } catch (Exception e) {
+                    view.loadUrl(url);
+                    return true;
+                }
             }
 
             @Override

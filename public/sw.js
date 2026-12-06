@@ -1,5 +1,5 @@
 // RAIWAVE Service Worker for Offline PWA & Fast Automatic Updates
-const CACHE_NAME = 'raiwave-v1.3.0'
+const CACHE_NAME = 'raiwave-v2.0.0'
 const ASSETS_TO_CACHE = [
   '/',
   '/index.html',

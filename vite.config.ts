@@ -103,6 +103,50 @@ function youtubeResolverPlugin(): Plugin {
           res.end(JSON.stringify({ error: message }))
         }
       })
+
+      const mountServerlessHandler = (routePath: string, modulePath: string) => {
+        server.middlewares.use(routePath, async (req, res) => {
+          try {
+            const url = new URL(req.url || '', `http://${req.headers.host || 'localhost'}`)
+            const query: Record<string, string> = {}
+            url.searchParams.forEach((v, k) => {
+              query[k] = v
+            })
+            const shimReq = { method: req.method || 'GET', query, headers: req.headers }
+            const shimRes = {
+              status(code: number) {
+                res.statusCode = code
+                return this
+              },
+              setHeader(k: string, v: string) {
+                res.setHeader(k, v)
+                return this
+              },
+              json(data: unknown) {
+                if (!res.getHeader('Content-Type')) {
+                  res.setHeader('Content-Type', 'application/json')
+                }
+                res.end(JSON.stringify(data))
+                return this
+              },
+              end(data?: string) {
+                res.end(data)
+                return this
+              },
+            }
+            const mod = await server.ssrLoadModule(modulePath)
+            await mod.default(shimReq, shimRes)
+          } catch (err: unknown) {
+            const msg = err instanceof Error ? err.message : 'Local API proxy error'
+            res.statusCode = 500
+            res.setHeader('Content-Type', 'application/json')
+            res.end(JSON.stringify({ error: msg }))
+          }
+        })
+      }
+
+      mountServerlessHandler('/api/yt-search', '/api/yt-search.ts')
+      mountServerlessHandler('/api/yt-artist', '/api/yt-artist.ts')
     },
   }
 }

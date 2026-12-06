@@ -4,22 +4,22 @@
   color-scheme: dark;
   
   /* Legacy compatibility tokens */
-  --color-midnight: #090D13;
-  --color-wave-lime: #B6F36B;
-  --color-ocean-teal: #52D6C9;
+  --color-midnight: #08090F;
+  --color-obsidian-purple: #8B5CF6;
+  --color-ocean-teal: #06B6D4;
   --color-slate: #202A34;
-  --color-slate-card: #1B232E;
-  --color-slate-surface: #141A23;
-  --color-pure-white: #F5F7FA;
-  --color-muted-grey: #929DA8;
+  --color-slate-card: #161926;
+  --color-slate-surface: #0F111A;
+  --color-pure-white: #F8FAFC;
+  --color-muted-grey: #94A3B8;
 
-  /* Premium Design System Foundations (Futuristic Dark Charcoal & Deep Purple) */
-  --bg-primary: #0B0D13;
-  --bg-secondary: #12141D;
-  --bg-surface: #151824;
-  --bg-surface-elevated: #1F2333;
-  --bg-surface-purple: #1A162B;
-  --bg-glass: rgba(18, 20, 29, 0.72);
+  /* RAIWAVE Dark Obsidian & Electric Violet Foundations */
+  --bg-primary: #08090F;
+  --bg-secondary: #0F111A;
+  --bg-surface: #161926;
+  --bg-surface-elevated: #1E2235;
+  --bg-surface-purple: #1A1530;
+  --bg-glass: rgba(15, 17, 26, 0.78);
 
   --accent-primary: #8B5CF6;
   --accent-hover: #9D6DF8;
@@ -402,4 +402,20 @@ input[type="range"]::-webkit-slider-thumb {
   background: linear-gradient(135deg, #F8FAFC 0%, #C4B5FD 100%);
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible {
+  outline: 2px solid #8B5CF6;
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

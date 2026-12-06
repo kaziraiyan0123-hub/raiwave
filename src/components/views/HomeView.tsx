@@ -28,8 +28,11 @@ import {
 import { EqualizerBars } from '../EqualizerBars'
 import { useCarouselSwipe } from '../../hooks/useCarouselSwipe'
 import { recommendationEngine, TASTE_UPDATED_EVENT } from '../../services/recommendationEngine'
+import { searchGlobalMusic } from '../../services/musicSearch'
+import { artistService } from '../../services/artistService'
 import { useNetworkStatus } from '../../hooks/useNetworkStatus'
 import { getOptimizedArtworkUrl } from '../../utils/networkImage'
+import type { Track } from '../../types'
 
 export const HomeView: React.FC = () => {
   const {
@@ -51,8 +54,10 @@ export const HomeView: React.FC = () => {
     userPlaylists,
     playNext,
     realtimeTopTracks,
+    realtimeRecommended,
     isLoadingRealtime,
     refreshRealtimeMusic,
+    showToast,
     history,
     clearHistory,
     saveOffline,
@@ -66,6 +71,8 @@ export const HomeView: React.FC = () => {
 
   const { isOnline, dataSaverEnabled, isSlowConnection } = useNetworkStatus()
   const [tasteVersion, setTasteVersion] = useState(0)
+  const [categoryLiveTracks, setCategoryLiveTracks] = useState<Track[]>([])
+  const [isLoadingCategory, setIsLoadingCategory] = useState(false)
 
   useEffect(() => {
     const onTasteUpdate = () => setTasteVersion((v) => v + 1)
@@ -78,6 +85,41 @@ export const HomeView: React.FC = () => {
     () => (realtimeTopTracks.length > 0 ? realtimeTopTracks : SAMPLE_TRACKS),
     [realtimeTopTracks]
   )
+
+  // Fetch genuine category tracks whenever user selects a non-'All' mood/genre filter pill
+  useEffect(() => {
+    if (activeCategory === 'All' || !isOnline) {
+      setCategoryLiveTracks([])
+      setIsLoadingCategory(false)
+      return
+    }
+    const localHits = liveCharts.filter(
+      (t) =>
+        t.genre.toLowerCase().includes(activeCategory.toLowerCase()) ||
+        t.title.toLowerCase().includes(activeCategory.toLowerCase())
+    )
+    if (localHits.length >= 6) {
+      setCategoryLiveTracks(localHits)
+      return
+    }
+    const ctrl = new AbortController()
+    setIsLoadingCategory(true)
+    const query =
+      activeCategory === 'Bangla Mix'
+        ? 'Bangla modern acoustic indie hits'
+        : `${activeCategory} music official audio`
+    searchGlobalMusic(query, ctrl.signal)
+      .then((res) => {
+        if (!ctrl.signal.aborted) {
+          setCategoryLiveTracks(res)
+          setIsLoadingCategory(false)
+        }
+      })
+      .catch(() => {
+        if (!ctrl.signal.aborted) setIsLoadingCategory(false)
+      })
+    return () => ctrl.abort()
+  }, [activeCategory, isOnline, liveCharts])
 
   // Dynamic Personalized Recommendation Sections reactive to plays, likes, skips, playlists & DiscoveryPreference
   const personalizedSections = useMemo(() => {
@@ -93,19 +135,19 @@ export const HomeView: React.FC = () => {
   // Filtered tracks based on active category
   const categoryFilteredTracks = useMemo(() => {
     if (activeCategory === 'All') return liveCharts
+    if (categoryLiveTracks.length > 0) return categoryLiveTracks
     return liveCharts.filter(
       (t) =>
         t.genre.toLowerCase().includes(activeCategory.toLowerCase()) ||
         t.title.toLowerCase().includes(activeCategory.toLowerCase())
     )
-  }, [liveCharts, activeCategory])
+  }, [liveCharts, activeCategory, categoryLiveTracks])
 
-  // New Music Releases (curated by release year)
+  // New Releases from realtime recommended/charts when online
   const newMusicTracks = useMemo(() => {
-    return [...SAMPLE_TRACKS]
-      .sort((a, b) => b.releaseYear - a.releaseYear)
-      .slice(0, 6)
-  }, [])
+    const source = realtimeRecommended.length > 0 ? realtimeRecommended : liveCharts
+    return [...source].slice(0, 8)
+  }, [realtimeRecommended, liveCharts])
 
   // Time-based dynamic greeting
   const greeting = useMemo(() => {
@@ -443,8 +485,11 @@ export const HomeView: React.FC = () => {
           <div className="flex items-center gap-2">
             <Flame className="w-4 h-4 text-[#8B5CF6]" />
             <h2 className="text-base sm:text-xl font-bold text-white font-heading tracking-tight">
-              Popular Songs Today
+              {activeCategory === 'All' ? 'Popular Songs Today' : `${activeCategory} Picks`}
             </h2>
+            {isLoadingCategory && (
+              <span className="text-[11px] text-[#A78BFA] animate-pulse">Loading...</span>
+            )}
           </div>
           <button
             onClick={() => navigateTo('search')}
@@ -652,10 +697,18 @@ export const HomeView: React.FC = () => {
                     className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                   />
                   <button
-                    onClick={(e) => {
+                    onClick={async (e) => {
                       e.stopPropagation()
                       if (album.tracks.length > 0) {
                         playTrack(album.tracks[0], album.tracks)
+                        return
+                      }
+                      showToast(`Loading "${album.title}"...`)
+                      const loaded = await artistService.getAlbumTracks(album)
+                      if (loaded.length > 0) {
+                        playTrack(loaded[0], loaded)
+                      } else {
+                        openAlbum(album)
                       }
                     }}
                     className="absolute bottom-2 right-2 w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-gradient-to-r from-[#8B5CF6] to-[#7C3AED] text-white flex items-center justify-center opacity-0 group-hover:opacity-100 translate-y-1 group-hover:translate-y-0 transition-all duration-200 shadow-xl hover:scale-105 active:scale-95 border border-purple-400/30 cursor-pointer"
@@ -696,11 +749,18 @@ export const HomeView: React.FC = () => {
          ========================================================================= */}
       {personalizedSections.map((section) => (
         <section key={section.id} className="space-y-3">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <div>
-              <h2 className="text-base sm:text-xl font-bold text-white font-heading tracking-tight">
-                {section.title}
-              </h2>
+              <div className="flex items-center gap-2">
+                <h2 className="text-base sm:text-xl font-bold text-white font-heading tracking-tight">
+                  {section.title}
+                </h2>
+                {section.reasonBadge && (
+                  <span className="hidden sm:inline-flex px-2 py-0.5 rounded-full bg-[#8B5CF6]/15 border border-[#8B5CF6]/30 text-[10px] font-bold uppercase tracking-wider text-[#A78BFA]">
+                    {section.reasonBadge}
+                  </span>
+                )}
+              </div>
               <p className="text-[11px] sm:text-xs text-[#94A3B8] mt-0.5">{section.subtitle}</p>
             </div>
           </div>
@@ -771,83 +831,82 @@ export const HomeView: React.FC = () => {
       ))}
 
       {/* =========================================================================
-          6. MADE FOR YOU (RECOMMENDED PLAYLISTS)
+          6. MADE FOR YOU (CURATED PLAYLISTS - shown only when non-empty)
          ========================================================================= */}
-      <section className="space-y-3">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Headphones className="w-4 h-4 text-[#8B5CF6]" />
-            <h2 className="text-base sm:text-xl font-bold text-white font-heading tracking-tight">
-              Made For You &bull; Curated Playlists
-            </h2>
-          </div>
-          <div className="flex items-center gap-2">
-            <div className="hidden md:flex items-center gap-1">
-              <button
-                onClick={() => playlistSwipe.scrollByAmount(-260)}
-                className="w-7 h-7 rounded-full bg-white/5 hover:bg-white/10 active:scale-90 flex items-center justify-center text-white/70 hover:text-white border border-white/10 transition-all cursor-pointer"
-                title="Scroll Left"
-              >
-                <ChevronLeft className="w-4 h-4" />
-              </button>
-              <button
-                onClick={() => playlistSwipe.scrollByAmount(260)}
-                className="w-7 h-7 rounded-full bg-white/5 hover:bg-white/10 active:scale-90 flex items-center justify-center text-white/70 hover:text-white border border-white/10 transition-all cursor-pointer"
-                title="Scroll Right"
-              >
-                <ChevronRight className="w-4 h-4" />
-              </button>
+      {SAMPLE_PLAYLISTS.length > 0 && (
+        <section className="space-y-3">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Headphones className="w-4 h-4 text-[#8B5CF6]" />
+              <h2 className="text-base sm:text-xl font-bold text-white font-heading tracking-tight">
+                Made For You &bull; Curated Playlists
+              </h2>
             </div>
-            <button
-              onClick={() => navigateTo('explore')}
-              className="text-xs font-semibold text-[#94A3B8] hover:text-[#A78BFA] flex items-center gap-1 transition-colors cursor-pointer"
-            >
-              <span>Explore</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        </div>
-
-        {/* Playlists Carousel on Mobile / Grid on Desktop */}
-        <div
-          id="carousel-recommended-playlists"
-          {...playlistSwipe.carouselProps}
-          className="carousel-swipe desktop-grid gap-3 sm:gap-4 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 -mx-4 px-4 sm:mx-0 sm:px-0"
-        >
-          {SAMPLE_PLAYLISTS.map((pl) => (
-            <div
-              key={pl.id}
-              onClick={playlistSwipe.handleCardClick(() => openPlaylist(pl))}
-              className="w-[140px] sm:w-[155px] md:w-auto flex-shrink-0 bg-[#12141D]/90 hover:bg-[#181B27] p-2.5 sm:p-3 rounded-2xl cursor-pointer transition-all duration-200 border border-white/5 hover:border-purple-500/30 group shadow-md md:hover:-translate-y-1 relative overflow-hidden"
-            >
-              <div className="relative mb-2 aspect-square w-full rounded-xl overflow-hidden shadow border border-white/5">
-                <img
-                  src={pl.coverUrl}
-                  alt={pl.name}
-                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                />
+            <div className="flex items-center gap-2">
+              <div className="hidden md:flex items-center gap-1">
                 <button
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    if (pl.tracks.length > 0) playTrack(pl.tracks[0], pl.tracks)
-                  }}
-                  className="absolute bottom-2 right-2 w-9 h-9 rounded-full bg-gradient-to-r from-[#8B5CF6] to-[#7C3AED] text-white flex items-center justify-center opacity-0 group-hover:opacity-100 translate-y-1 group-hover:translate-y-0 transition-all duration-200 shadow-xl hover:scale-105 active:scale-95 border border-purple-400/25 cursor-pointer"
-                  title={`Play ${pl.name}`}
+                  onClick={() => playlistSwipe.scrollByAmount(-260)}
+                  className="w-7 h-7 rounded-full bg-white/5 hover:bg-white/10 active:scale-90 flex items-center justify-center text-white/70 hover:text-white border border-white/10 transition-all cursor-pointer"
+                  title="Scroll Left"
                 >
-                  <Play className="w-4 h-4 fill-current ml-0.5" />
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+                <button
+                  onClick={() => playlistSwipe.scrollByAmount(260)}
+                  className="w-7 h-7 rounded-full bg-white/5 hover:bg-white/10 active:scale-90 flex items-center justify-center text-white/70 hover:text-white border border-white/10 transition-all cursor-pointer"
+                  title="Scroll Right"
+                >
+                  <ChevronRight className="w-4 h-4" />
                 </button>
               </div>
-
-              <h4 className="text-xs sm:text-sm font-bold text-white font-heading truncate group-hover:text-[#A78BFA] transition-colors">
-                {pl.name}
-              </h4>
-              <p className="text-[11px] text-[#94A3B8] line-clamp-1 mt-0.5">
-                {pl.description}
-              </p>
+              <button
+                onClick={() => navigateTo('explore')}
+                className="text-xs font-semibold text-[#94A3B8] hover:text-[#A78BFA] flex items-center gap-1 transition-colors cursor-pointer"
+              >
+                <span>Explore</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
             </div>
-          ))}
-        </div>
-      </section>
+          </div>
+
+          <div
+            id="carousel-recommended-playlists"
+            {...playlistSwipe.carouselProps}
+            className="carousel-swipe desktop-grid gap-3 sm:gap-4 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 -mx-4 px-4 sm:mx-0 sm:px-0"
+          >
+            {SAMPLE_PLAYLISTS.map((pl) => (
+              <div
+                key={pl.id}
+                onClick={playlistSwipe.handleCardClick(() => openPlaylist(pl))}
+                className="w-[140px] sm:w-[155px] md:w-auto flex-shrink-0 bg-[#12141D]/90 hover:bg-[#181B27] p-2.5 sm:p-3 rounded-2xl cursor-pointer transition-all duration-200 border border-white/5 hover:border-purple-500/30 group shadow-md md:hover:-translate-y-1 relative overflow-hidden"
+              >
+                <div className="relative mb-2 aspect-square w-full rounded-xl overflow-hidden shadow border border-white/5">
+                  <img
+                    src={pl.coverUrl}
+                    alt={pl.name}
+                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                  />
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      if (pl.tracks.length > 0) playTrack(pl.tracks[0], pl.tracks)
+                    }}
+                    className="absolute bottom-2 right-2 w-9 h-9 rounded-full bg-gradient-to-r from-[#8B5CF6] to-[#7C3AED] text-white flex items-center justify-center opacity-0 group-hover:opacity-100 translate-y-1 group-hover:translate-y-0 transition-all duration-200 shadow-xl hover:scale-105 active:scale-95 border border-purple-400/25 cursor-pointer"
+                    title={`Play ${pl.name}`}
+                  >
+                    <Play className="w-4 h-4 fill-current ml-0.5" />
+                  </button>
+                </div>
+
+                <h4 className="text-xs sm:text-sm font-bold text-white font-heading truncate group-hover:text-[#A78BFA] transition-colors">
+                  {pl.name}
+                </h4>
+                <p className="text-[11px] text-[#94A3B8] line-clamp-1 mt-0.5">{pl.description}</p>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* =========================================================================
           7. NEW RELEASES & FRESH FREQUENCIES

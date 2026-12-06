@@ -44,9 +44,9 @@ public class MediaNotificationService extends Service {
     private AudioFocusRequest audioFocusRequest;
     private AudioManager.OnAudioFocusChangeListener audioFocusChangeListener;
     private PowerManager.WakeLock wakeLock;
-    private Bitmap cachedArtwork = null;
-    private String lastCoverUrl = "";
-    private boolean isForegroundStarted = false;
+    private volatile Bitmap cachedArtwork = null;
+    private volatile String lastCoverUrl = "";
+    private volatile boolean isForegroundStarted = false;
 
     @Override
     public void onCreate() {

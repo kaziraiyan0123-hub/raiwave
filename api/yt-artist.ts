@@ -49,6 +49,13 @@ function normText(s: string): string {
     .trim()
 }
 
+function splitCollaborators(raw: string): string[] {
+  return raw
+    .split(/\s*(?:,|feat\.?|ft\.?|&|×| x )\s*/i)
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 2)
+}
+
 function parseRuns(runs?: Run[]): string {
   if (!Array.isArray(runs)) return ''
   return runs.map((r) => r.text || '').join('')
@@ -326,6 +333,19 @@ async function fetchYtMusicArtistTracks(
       return false
     }
 
+    const seenRelated = new Set<string>()
+    const addRelated = (rName: string, rId?: string, rArt?: string) => {
+      const n = normText(rName)
+      if (!n || n === targetNorm || seenRelated.has(n)) return
+      if (/^(various artists|unknown artist|song|video|views|artist)$/i.test(n)) return
+      seenRelated.add(n)
+      related.push({
+        id: rId || `artist-${encodeURIComponent(n.replace(/\s+/g, '-'))}`,
+        name: rName.trim(),
+        avatarUrl: rArt || '',
+      })
+    }
+
     function walk(node: any) {
       if (!node || typeof node !== 'object') return
 
@@ -363,9 +383,13 @@ async function fetchYtMusicArtistTracks(
         const thumbs = item.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails || []
         const thumb = thumbs.length > 0 ? thumbs[thumbs.length - 1].url : ''
 
-        if (!vid && browse?.browseId?.startsWith('UC') && col0 && !artistBrowseId && artistMatches(col0, col0)) {
-          artistBrowseId = browse.browseId
-          if (!avatarUrl && thumb) avatarUrl = thumb
+        if (!vid && browse?.browseId?.startsWith('UC') && col0) {
+          if (artistMatches(col0, col0)) {
+            if (!artistBrowseId) artistBrowseId = browse.browseId
+            if (!avatarUrl && thumb) avatarUrl = thumb
+          } else if (/artist/i.test(col1)) {
+            addRelated(col0, browse.browseId, thumb)
+          }
         }
 
         if (vid && vid.length === 11 && col0 && !seenVid.has(vid)) {
@@ -384,6 +408,9 @@ async function fetchYtMusicArtistTracks(
 
           if (artistMatches(trackArtist, col0)) {
             seenVid.add(vid)
+            for (const collab of splitCollaborators(trackArtist)) {
+              addRelated(collab, undefined, thumb || `https://img.youtube.com/vi/${vid}/hqdefault.jpg`)
+            }
             topTracks.push({
               id: `yt-${vid}`,
               title: col0,
@@ -412,7 +439,7 @@ async function fetchYtMusicArtistTracks(
       topTracks: topTracks.slice(0, maxTracks),
       avatarUrl,
       monthlyListeners,
-      related,
+      related: related.slice(0, 8),
     }
   } catch {
     return { topTracks: [], monthlyListeners: 0, related: [] }
@@ -465,12 +492,116 @@ async function fetchItunesAlbumTracks(collectionId: string, artistHint: string):
   }
 }
 
+async function fetchItunesGlobalDiscovery(query: string): Promise<{
+  artists: Array<{ id: string; name: string; genre?: string; avatarUrl: string; isVerified: boolean }>
+  albums: AlbumSummary[]
+}> {
+  try {
+    const [artRes, albRes] = await Promise.all([
+      fetch(`https://itunes.apple.com/search?term=${encodeURIComponent(query)}&entity=musicArtist&limit=6`, {
+        signal: AbortSignal.timeout(3500),
+      }),
+      fetch(`https://itunes.apple.com/search?term=${encodeURIComponent(query)}&entity=album&limit=12`, {
+        signal: AbortSignal.timeout(3500),
+      }),
+    ])
+    const artistsRaw = artRes.ok
+      ? ((await artRes.json()) as { results?: Array<{ artistId: number; artistName: string; primaryGenreName?: string }> }).results || []
+      : []
+    const albumsRaw = albRes.ok
+      ? ((await albRes.json()) as {
+          results?: Array<{
+            collectionId?: number
+            collectionName?: string
+            artistName?: string
+            artworkUrl100?: string
+            releaseDate?: string
+            trackCount?: number
+            primaryGenreName?: string
+          }>
+        }).results || []
+      : []
+
+    const qNorm = normText(query)
+    const qWords = qNorm.split(' ').filter((w) => w.length >= 2)
+    const artistCoverByNorm = new Map<string, string>()
+
+    const albums: AlbumSummary[] = []
+    const seenAlbum = new Set<string>()
+    for (const item of albumsRaw) {
+      if (!item.collectionId || !item.collectionName) continue
+      const albNorm = normText(`${item.collectionName} ${item.artistName || ''}`)
+      if (qWords.length > 0 && !qWords.some((w) => albNorm.includes(w))) continue
+      const key = normText(`${item.collectionName}|${item.artistName || ''}`)
+      if (seenAlbum.has(key)) continue
+      seenAlbum.add(key)
+
+      const coverUrl = (item.artworkUrl100 || '').replace('100x100bb', '600x600bb')
+      if (item.artistName && coverUrl && !artistCoverByNorm.has(normText(item.artistName))) {
+        artistCoverByNorm.set(normText(item.artistName), coverUrl)
+      }
+      const count = item.trackCount || 0
+      const nameLower = item.collectionName.toLowerCase()
+      const year = item.releaseDate ? Number(item.releaseDate.slice(0, 4)) || new Date().getFullYear() : new Date().getFullYear()
+      const releaseType: 'album' | 'ep' | 'single' =
+        count <= 3 || nameLower.includes(' - single')
+          ? 'single'
+          : count <= 6 || /\bep\b/i.test(item.collectionName) || nameLower.includes(' - ep')
+            ? 'ep'
+            : 'album'
+
+      albums.push({
+        id: `itunes-alb-${item.collectionId}`,
+        collectionId: item.collectionId,
+        title: item.collectionName.replace(/ - (Single|EP)$/i, '').trim(),
+        artist: item.artistName || 'Artist',
+        coverUrl,
+        year,
+        trackCount: count,
+        releaseType,
+        genre: item.primaryGenreName,
+        tracks: [],
+        color: '#8B5CF6',
+      })
+    }
+
+    const artists = artistsRaw
+      .filter((a) => {
+        const an = normText(a.artistName)
+        return qWords.length === 0 || qWords.some((w) => an.includes(w))
+      })
+      .map((a) => ({
+        id: `artist-${normText(a.artistName).replace(/\s+/g, '-')}`,
+        name: a.artistName,
+        genre: a.primaryGenreName || 'Music',
+        avatarUrl: artistCoverByNorm.get(normText(a.artistName)) || '',
+        isVerified: true,
+      }))
+
+    return { artists, albums }
+  } catch {
+    return { artists: [], albums: [] }
+  }
+}
+
 export default async function handler(req: any, res: any) {
   res.setHeader('Access-Control-Allow-Origin', '*')
   res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS')
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type')
 
   if (req.method === 'OPTIONS') return res.status(200).end()
+
+  const searchQuery = typeof req.query?.search === 'string' ? req.query.search.trim() : ''
+  if (searchQuery) {
+    const cacheKey = `disc:${normText(searchQuery)}`
+    const cached = artistCache.get(cacheKey)
+    if (cached && Date.now() - cached.ts < CACHE_TTL_MS) {
+      return res.status(200).json(cached.data)
+    }
+    const discovery = await fetchItunesGlobalDiscovery(searchQuery)
+    artistCache.set(cacheKey, { ts: Date.now(), data: discovery })
+    return res.status(200).json(discovery)
+  }
 
   const albumId = typeof req.query?.albumId === 'string' ? req.query.albumId.trim() : ''
   if (albumId) {

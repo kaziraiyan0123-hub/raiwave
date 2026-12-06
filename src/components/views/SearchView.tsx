@@ -8,16 +8,34 @@ import {
   ListStart,
   MoreVertical,
   Music,
+  Clock,
+  X,
 } from 'lucide-react'
 import { usePlayer } from '../../context/PlayerContext'
 import { SAMPLE_TRACKS, SAMPLE_ARTISTS, SAMPLE_ALBUMS, GENRE_CATEGORIES } from '../../data/musicData'
 import { CURATED_ARTISTS } from '../../services/artistService'
-import { searchGlobalMusic } from '../../services/musicSearch'
+import {
+  searchGlobalMusic,
+  searchGlobalArtistsAndAlbums,
+  type DiscoverySearchResults,
+} from '../../services/musicSearch'
 import { recommendationEngine } from '../../services/recommendationEngine'
 import { useNetworkStatus } from '../../hooks/useNetworkStatus'
 import { getOptimizedArtworkUrl } from '../../utils/networkImage'
 import type { Track } from '../../types'
 import { EqualizerBars } from '../EqualizerBars'
+
+const RECENT_SEARCHES_KEY = 'raiwave_recent_searches_v1'
+
+function loadRecentSearches(): string[] {
+  try {
+    const raw = localStorage.getItem(RECENT_SEARCHES_KEY)
+    const parsed = raw ? JSON.parse(raw) : []
+    return Array.isArray(parsed) ? parsed.slice(0, 8) : []
+  } catch {
+    return []
+  }
+}
 
 export const SearchView: React.FC = () => {
   const {
@@ -39,11 +57,35 @@ export const SearchView: React.FC = () => {
 
   const { isOnline } = useNetworkStatus()
   const [onlineResults, setOnlineResults] = useState<Track[]>([])
+  const [discoveryResults, setDiscoveryResults] = useState<DiscoverySearchResults>({
+    artists: [],
+    albums: [],
+  })
+  const [recentSearches, setRecentSearches] = useState<string[]>(() => loadRecentSearches())
   const [isSearchingOnline, setIsSearchingOnline] = useState(false)
   const [searchError, setSearchError] = useState<string | null>(null)
   const [retryTick, setRetryTick] = useState(0)
   const [activeTab, setActiveTab] = useState<'all' | 'songs' | 'artists' | 'albums'>('all')
   const [activeMenuTrackId, setActiveMenuTrackId] = useState<string | null>(null)
+
+  const recordRecentSearchTerm = (term: string) => {
+    const clean = term.trim()
+    if (clean.length < 2) return
+    setRecentSearches((prev) => {
+      const next = [clean, ...prev.filter((item) => item.toLowerCase() !== clean.toLowerCase())].slice(0, 8)
+      try {
+        localStorage.setItem(RECENT_SEARCHES_KEY, JSON.stringify(next))
+      } catch {}
+      return next
+    })
+  }
+
+  const clearRecentSearches = () => {
+    setRecentSearches([])
+    try {
+      localStorage.removeItem(RECENT_SEARCHES_KEY)
+    } catch {}
+  }
 
   const abortControllerRef = useRef<AbortController | null>(null)
 
@@ -87,22 +129,49 @@ export const SearchView: React.FC = () => {
     }
   }
 
-  const filteredArtists = q
+  const localMatchedArtists = q
     ? combinedArtistsPool.filter(
         (a) => a.name.toLowerCase().includes(q) || a.bio.toLowerCase().includes(q)
       )
     : []
 
-  const filteredAlbums = q
+  const filteredArtists = (() => {
+    const map = new Map<string, { id: string; name: string; avatarUrl: string; isVerified?: boolean; genre?: string }>()
+    for (const a of localMatchedArtists) {
+      map.set(a.name.toLowerCase(), a)
+    }
+    for (const oa of discoveryResults.artists) {
+      if (!map.has(oa.name.toLowerCase())) {
+        map.set(oa.name.toLowerCase(), oa)
+      }
+    }
+    return Array.from(map.values())
+  })()
+
+  const localMatchedAlbums = q
     ? SAMPLE_ALBUMS.filter(
         (a) => a.title.toLowerCase().includes(q) || a.artist.toLowerCase().includes(q)
       )
     : []
 
+  const filteredAlbums = (() => {
+    const seen = new Set<string>()
+    const out = []
+    for (const alb of [...localMatchedAlbums, ...discoveryResults.albums]) {
+      const k = `${alb.title.toLowerCase()}|${alb.artist.toLowerCase()}`
+      if (!seen.has(k)) {
+        seen.add(k)
+        out.push(alb)
+      }
+    }
+    return out
+  })()
+
   // Debounced online search with AbortController & search affinity tracking
   useEffect(() => {
     if (!q) {
       setOnlineResults([])
+      setDiscoveryResults({ artists: [], albums: [] })
       setIsSearchingOnline(false)
       setSearchError(null)
       return
@@ -118,13 +187,18 @@ export const SearchView: React.FC = () => {
     setSearchError(null)
 
     const timer = setTimeout(() => {
-      searchGlobalMusic(q, controller.signal)
-        .then((tracks) => {
+      Promise.all([
+        searchGlobalMusic(q, controller.signal),
+        searchGlobalArtistsAndAlbums(q, controller.signal),
+      ])
+        .then(([tracks, discovery]) => {
           if (!controller.signal.aborted) {
             setOnlineResults(tracks)
+            setDiscoveryResults(discovery)
             setIsSearchingOnline(false)
-            if (tracks.length > 0) {
+            if (tracks.length > 0 || discovery.artists.length > 0) {
               recommendationEngine.recordSearch(q)
+              recordRecentSearchTerm(searchQuery.trim())
             }
           }
         })
@@ -144,19 +218,21 @@ export const SearchView: React.FC = () => {
     }
   }, [q, retryTick])
 
-  // Combine local & global online tracks (deduplicated)
-  const combinedTracks = [...localFilteredTracks]
-  for (const track of onlineResults) {
-    if (
-      !combinedTracks.some(
-        (t) =>
-          t.title.toLowerCase() === track.title.toLowerCase() &&
-          t.artist.toLowerCase() === track.artist.toLowerCase()
-      )
-    ) {
-      combinedTracks.push(track)
+  // Prefer live online tracks when online; include sample local matches when offline or augmenting short lists
+  const combinedTracks = (() => {
+    const seed = !isOnline || onlineResults.length < 3 ? [...onlineResults, ...localFilteredTracks] : [...onlineResults]
+    const seen = new Set<string>()
+    const out: Track[] = []
+    for (const track of seed) {
+      const k = `${track.title.toLowerCase()}|${track.artist.toLowerCase()}`
+      if (!seen.has(track.id) && !seen.has(k)) {
+        seen.add(track.id)
+        seen.add(k)
+        out.push(track)
+      }
     }
-  }
+    return out
+  })()
 
   const formatDuration = (secs: number) => {
     if (isNaN(secs) || secs < 0) return '0:00'
@@ -451,20 +527,26 @@ export const SearchView: React.FC = () => {
                 {filteredArtists.map((artist) => (
                   <div
                     key={artist.id}
-                    onClick={() => openArtist(artist)}
-                    className="bg-[#12141D] hover:bg-[#181B27] p-3.5 rounded-2xl cursor-pointer transition-all duration-200 group flex flex-col items-center border border-white/5 text-center shadow-lg hover:-translate-y-1"
+                    onClick={() => openArtist(artist.name)}
+                    className="bg-[#0F111A] hover:bg-[#161926] p-3.5 rounded-2xl cursor-pointer transition-all duration-200 group flex flex-col items-center border border-white/5 text-center shadow-lg hover:-translate-y-1"
                   >
-                    <img
-                      src={artist.avatarUrl}
-                      alt={artist.name}
-                      loading="lazy"
-                      className="w-20 h-20 rounded-full object-cover mb-2.5 shadow border border-purple-500/20 group-hover:scale-105 transition-transform"
-                    />
-                    <h4 className="font-bold text-xs sm:text-sm text-white font-heading truncate max-w-full group-hover:text-purple-400 transition-colors">
+                    {artist.avatarUrl ? (
+                      <img
+                        src={artist.avatarUrl}
+                        alt={artist.name}
+                        loading="lazy"
+                        className="w-20 h-20 rounded-full object-cover mb-2.5 shadow border border-[#8B5CF6]/25 group-hover:scale-105 transition-transform"
+                      />
+                    ) : (
+                      <div className="w-20 h-20 rounded-full bg-[#8B5CF6]/20 border border-[#8B5CF6]/30 flex items-center justify-center text-white font-black text-2xl mb-2.5 shadow">
+                        {artist.name.charAt(0).toUpperCase()}
+                      </div>
+                    )}
+                    <h4 className="font-bold text-xs sm:text-sm text-white font-heading truncate max-w-full group-hover:text-[#A78BFA] transition-colors">
                       {artist.name}
                     </h4>
                     <p className="text-[11px] text-[#94A3B8] truncate mt-0.5">
-                      {artist.isVerified ? '✓ Verified Artist' : 'Artist'}
+                      {artist.genre || (artist.isVerified ? 'Verified Artist' : 'Artist')}
                     </p>
                   </div>
                 ))}
@@ -483,7 +565,7 @@ export const SearchView: React.FC = () => {
                   <div
                     key={album.id}
                     onClick={() => openAlbum(album)}
-                    className="bg-[#12141D] hover:bg-[#181B27] p-3 rounded-2xl cursor-pointer transition-all duration-200 group flex flex-col border border-white/5 shadow-lg hover:-translate-y-1"
+                    className="bg-[#0F111A] hover:bg-[#161926] p-3 rounded-2xl cursor-pointer transition-all duration-200 group flex flex-col border border-white/5 shadow-lg hover:-translate-y-1"
                   >
                     <img
                       src={album.coverUrl}
@@ -491,7 +573,7 @@ export const SearchView: React.FC = () => {
                       loading="lazy"
                       className="w-full aspect-square rounded-xl object-cover mb-2 shadow group-hover:scale-105 transition-transform"
                     />
-                    <h4 className="font-bold text-xs sm:text-sm text-white font-heading truncate group-hover:text-purple-400 transition-colors">
+                    <h4 className="font-bold text-xs sm:text-sm text-white font-heading truncate group-hover:text-[#A78BFA] transition-colors">
                       {album.title}
                     </h4>
                     <p
@@ -510,34 +592,62 @@ export const SearchView: React.FC = () => {
           )}
         </div>
       ) : (
-        /* Empty Query: Browse Genres */
-        <section className="space-y-3">
-          <h2 className="text-sm sm:text-base font-bold text-white font-heading">
-            Browse All Genres & Categories
-          </h2>
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
-            {GENRE_CATEGORIES.map((genre) => (
-              <div
-                key={genre.id}
-                onClick={() => setSearchQuery(genre.name.split(' ')[0])}
-                style={{ backgroundColor: genre.color }}
-                className="h-28 sm:h-32 p-3.5 rounded-2xl cursor-pointer overflow-hidden relative transition-transform duration-200 hover:scale-[1.02] shadow-lg flex flex-col justify-between select-none"
-              >
-                <span className="font-bold text-sm sm:text-base text-white font-heading tracking-tight break-words max-w-[70%]">
-                  {genre.name}
-                </span>
-
-                <div className="absolute -bottom-2 -right-3 w-16 h-16 rotate-[20deg] shadow-2xl rounded-xl overflow-hidden pointer-events-none border border-white/20">
-                  <img
-                    src={SAMPLE_TRACKS[0].coverUrl}
-                    alt={genre.name}
-                    className="w-full h-full object-cover"
-                  />
+        /* Empty Query: Recent Searches + Browse Genres */
+        <div className="space-y-6">
+          {recentSearches.length > 0 && (
+            <section className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#94A3B8]">
+                  <Clock className="w-3.5 h-3.5 text-[#A78BFA]" />
+                  <span>Recent Searches</span>
                 </div>
+                <button
+                  onClick={clearRecentSearches}
+                  className="inline-flex items-center gap-1 text-[11px] text-[#94A3B8] hover:text-white cursor-pointer"
+                >
+                  <X className="w-3 h-3" /> Clear
+                </button>
               </div>
-            ))}
-          </div>
-        </section>
+              <div className="flex flex-wrap gap-2">
+                {recentSearches.map((term) => (
+                  <button
+                    key={term}
+                    onClick={() => setSearchQuery(term)}
+                    className="px-3 py-1.5 rounded-full bg-[#0F111A] hover:bg-[#161926] border border-white/10 text-xs font-medium text-white transition-colors cursor-pointer"
+                  >
+                    {term}
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+
+          <section className="space-y-3">
+            <h2 className="text-sm sm:text-base font-bold text-white font-heading">
+              Browse Genres & Moods
+            </h2>
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+              {GENRE_CATEGORIES.map((genre) => (
+                <div
+                  key={genre.id}
+                  onClick={() => setSearchQuery(genre.name)}
+                  style={{
+                    background: `linear-gradient(135deg, ${genre.color}CC 0%, #0F111A 125%)`,
+                  }}
+                  className="h-28 sm:h-32 p-4 rounded-2xl cursor-pointer overflow-hidden relative transition-transform duration-200 hover:scale-[1.02] border border-white/10 shadow-lg flex flex-col justify-between select-none group"
+                >
+                  <span className="font-bold text-sm sm:text-base text-white font-heading tracking-tight break-words max-w-[85%] drop-shadow">
+                    {genre.name}
+                  </span>
+                  <span className="text-[11px] text-white/75 font-medium">Explore live music &rarr;</span>
+                  <div className="absolute -bottom-4 -right-3 text-6xl font-black text-white/10 pointer-events-none select-none font-display">
+                    {genre.name.charAt(0)}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        </div>
       )}
     </div>
   )

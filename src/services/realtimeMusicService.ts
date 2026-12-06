@@ -90,7 +90,7 @@ export class RealtimeMusicService {
         const rawImg = rawImgs[rawImgs.length - 1]?.label || ''
         const hiResCover = rawImg
           ? rawImg.replace(/\/\d+x\d+bb\./, net.isLowDataMode ? '/240x240bb.' : '/600x600bb.')
-          : 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=480&auto=format&fit=crop&q=75'
+          : ''
         const genre = entry.category?.attributes?.label || 'Pop'
         const releaseYear = entry['im:releaseDate']?.label
           ? parseInt(entry['im:releaseDate'].label.slice(0, 4), 10)
@@ -160,12 +160,13 @@ export class RealtimeMusicService {
 
     const queryMap: Record<string, string> = {
       All: 'top trending hits music 2025',
-      'Bangla Mix': 'bangla romantic rock hits anupam roy james tahsan arijit singh',
+      'Bangla Mix': 'bangla romantic rock hits anupam roy arnob james tahsan',
+      Indie: 'indie rock folk acoustic alternative songs',
+      Pop: 'pop hits global chart 2025',
+      Rock: 'classic modern rock anthems',
+      'Hip Hop': 'hip hop rap hits',
       Lofi: 'lofi chill beats study relax music',
-      Romantic: 'hindi bengali english love songs romantic hits',
-      Electronic: 'electronic synthwave edm dance music',
-      Workout: 'high energy workout gym hip hop rap',
-      Sad: 'emotional sad heartfelt acoustic ballad music',
+      Romantic: 'hindi bengali love songs romantic hits',
       Acoustic: 'unplugged acoustic indie guitar songs',
     }
 
@@ -179,24 +180,26 @@ export class RealtimeMusicService {
       )
       if (!res.ok) return []
       const data = await res.json()
-      const tracks: Track[] = (data.results || []).map((item: any, idx: number) => {
-        const cover = item.artworkUrl100
-          ? item.artworkUrl100.replace('100x100bb', net.isLowDataMode ? '220x220bb' : '600x600bb')
-          : 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=480&auto=format&fit=crop&q=75'
-        return {
-          id: `rt-${item.trackId || idx}`,
-          title: item.trackName || 'Music Track',
-          artist: item.artistName || 'Artist',
-          album: item.collectionName || 'Single',
-          duration: item.trackTimeMillis ? Math.round(item.trackTimeMillis / 1000) : 210,
-          coverUrl: getOptimizedArtworkUrl(cover, 'card', net.isLowDataMode),
-          previewUrl: item.previewUrl,
-          source: 'youtube',
-          genre: item.primaryGenreName || category,
-          releaseYear: item.releaseDate ? parseInt(item.releaseDate.slice(0, 4), 10) : 2024,
-          color: '#8b5cf6',
-        }
-      })
+      const tracks: Track[] = (data.results || [])
+        .filter((item: any) => Boolean(item.trackName && item.artistName))
+        .map((item: any, idx: number) => {
+          const cover = item.artworkUrl100
+            ? item.artworkUrl100.replace('100x100bb', net.isLowDataMode ? '220x220bb' : '600x600bb')
+            : ''
+          return {
+            id: `rt-${item.trackId || idx}`,
+            title: item.trackName,
+            artist: item.artistName,
+            album: item.collectionName || 'Single',
+            duration: item.trackTimeMillis ? Math.round(item.trackTimeMillis / 1000) : 210,
+            coverUrl: getOptimizedArtworkUrl(cover, 'card', net.isLowDataMode),
+            previewUrl: item.previewUrl,
+            source: 'youtube',
+            genre: item.primaryGenreName || category,
+            releaseYear: item.releaseDate ? parseInt(item.releaseDate.slice(0, 4), 10) : 2024,
+            color: '#8b5cf6',
+          }
+        })
 
       writeCategoryCache(key, tracks)
       return tracks

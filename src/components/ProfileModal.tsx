@@ -158,12 +158,12 @@ export const ProfileModal: React.FC = () => {
         {/* Header */}
         <div className="px-6 py-5 border-b border-[#202A34] flex items-center justify-between bg-[#181B27]/60">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-full bg-[#52D6C9]/15 border border-[#52D6C9]/30 flex items-center justify-center text-[#52D6C9]">
-              <Mail className="w-4 h-4" />
+            <div className="w-8 h-8 rounded-full bg-[#8B5CF6]/15 border border-[#8B5CF6]/30 flex items-center justify-center text-[#A78BFA]">
+              <User className="w-4 h-4" />
             </div>
             <div>
-              <h2 className="text-lg font-bold font-display text-white">Gmail Account & Profile</h2>
-              <p className="text-[11px] text-[#94A3B8]">Manage your synchronized RAIWAVE music identity</p>
+              <h2 className="text-lg font-bold font-display text-white">Listener Profile & Preferences</h2>
+              <p className="text-[11px] text-[#94A3B8]">Stored locally on your device for personalization & backups</p>
             </div>
           </div>
           <button
@@ -196,7 +196,7 @@ export const ProfileModal: React.FC = () => {
 
             <div>
               <label className="text-xs font-semibold text-[#94A3B8] uppercase tracking-wider block mb-1.5">
-                Gmail Account
+                Contact / Backup Label (Optional)
               </label>
               <div className="relative">
                 <Mail className="w-4 h-4 text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -204,7 +204,7 @@ export const ProfileModal: React.FC = () => {
                   type="email"
                   value={email}
                   onChange={(e) => handleEmailChange(e.target.value)}
-                  placeholder="Enter your Gmail address"
+                  placeholder="you@example.com (saved locally only)"
                   className="w-full bg-[#181B27] border border-[#202A34] focus:border-[#8B5CF6] rounded-xl pl-10 pr-4 py-2.5 text-sm text-white placeholder-[#94A3B8]/40 focus:outline-none transition-colors"
                 />
               </div>
@@ -226,7 +226,7 @@ export const ProfileModal: React.FC = () => {
 
               <div className="p-3 rounded-2xl bg-[#181B27]/60 border border-[#202A34] text-center">
                 <Smartphone className="w-4 h-4 mx-auto text-[#8B5CF6] mb-1" />
-                <span className="text-sm font-black text-white font-display">v1.3.0</span>
+                <span className="text-sm font-black text-white font-display">v2.0.0</span>
                 <p className="text-[10px] text-[#94A3B8]">App Version</p>
               </div>
             </div>
@@ -245,11 +245,11 @@ export const ProfileModal: React.FC = () => {
 
               <button
                 type="submit"
-                className="px-6 py-2 rounded-full bg-[#8B5CF6] hover:bg-[#a3e655] text-[#0B0D13] font-bold text-xs font-display transition-all hover:scale-105 active:scale-95 shadow-lg shadow-[#8B5CF6]/20 flex items-center gap-1.5"
+                className="px-6 py-2 rounded-full bg-gradient-to-r from-[#8B5CF6] to-[#6366F1] hover:opacity-95 text-white font-bold text-xs font-display transition-all hover:scale-105 active:scale-95 shadow-lg shadow-[#8B5CF6]/25 flex items-center gap-1.5 cursor-pointer"
               >
                 {isSaved ? (
                   <>
-                    <CheckCircle2 className="w-4 h-4 text-[#0B0D13]" />
+                    <CheckCircle2 className="w-4 h-4 text-white" />
                     <span>Saved!</span>
                   </>
                 ) : (
@@ -353,8 +353,8 @@ export const ProfileModal: React.FC = () => {
                   Check for latest features and update mobile & desktop app
                 </p>
               </div>
-              <span className="px-2 py-0.5 rounded-full bg-[#8B5CF6]/15 text-[#8B5CF6] text-[10px] font-bold font-mono">
-                v1.3.0
+              <span className="px-2 py-0.5 rounded-full bg-[#8B5CF6]/15 text-[#A78BFA] text-[10px] font-bold font-mono">
+                v2.0.0
               </span>
             </div>
 
