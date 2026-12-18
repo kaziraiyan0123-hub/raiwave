@@ -9,6 +9,7 @@ export interface VersionManifest {
   buildId: string
   builtAt: string
   assets: string[]
+  minNativeVersion?: string
 }
 
 export interface AutoUpdateSnapshot {
@@ -185,6 +186,31 @@ class AutoUpdateService {
         buildId: manifest.buildId,
         builtAt: manifest.builtAt || '',
         assets: Array.isArray(manifest.assets) ? manifest.assets : [],
+        minNativeVersion: typeof manifest.minNativeVersion === 'string' ? manifest.minNativeVersion : undefined,
+      }
+
+      // Check native binary compatibility if manifest specifies a minimum Android native version
+      const androidMedia = (window as unknown as { AndroidMedia?: { getNativeVersion?: () => string } }).AndroidMedia
+      if (normalizedManifest.minNativeVersion && androidMedia && typeof androidMedia.getNativeVersion === 'function') {
+        try {
+          const nativeVer = androidMedia.getNativeVersion() || '0.0.0'
+          const toTuple = (v: string) => v.split('.').map((p) => Number.parseInt(p, 10) || 0)
+          const cur = toTuple(nativeVer)
+          const req = toTuple(normalizedManifest.minNativeVersion)
+          const compatible =
+            cur[0] > req[0] ||
+            (cur[0] === req[0] && cur[1] > req[1]) ||
+            (cur[0] === req[0] && cur[1] === req[1] && cur[2] >= req[2])
+          if (!compatible) {
+            this.emit({
+              status: 'up-to-date',
+              remoteManifest: normalizedManifest,
+              lastCheckedAt: Date.now(),
+              error: null,
+            })
+            return this.getSnapshot()
+          }
+        } catch {}
       }
 
       // Same build running -> ensure status reflects up-to-date
@@ -226,16 +252,33 @@ class AutoUpdateService {
         } catch {}
       }
 
-      // 2. Directly fetch the new document + asset URLs into HTTP/SW cache so switchover is instant
+      // 2. Directly fetch the new document + asset URLs into HTTP/SW cache and verify integrity before readiness
       let fetchedCount = 0
+      let integrityError = false
       await Promise.all(
         filesToRefresh.map(async (url) => {
           try {
             const fileRes = await fetch(url, { cache: 'reload', signal: AbortSignal.timeout(10000) })
-            if (fileRes.ok) fetchedCount++
+            if (!fileRes.ok) return
+            const cType = (fileRes.headers.get('content-type') || '').toLowerCase()
+            const isScriptOrStyle = url.includes('/assets/') || url.endsWith('.js') || url.endsWith('.css')
+            if (isScriptOrStyle && cType.includes('text/html')) {
+              integrityError = true
+              return
+            }
+            fetchedCount++
           } catch {}
         })
       )
+
+      if (integrityError || (filesToRefresh.length > 0 && fetchedCount === 0)) {
+        this.emit({
+          status: 'error',
+          error: integrityError ? 'Update asset integrity verification failed' : 'Could not cache update files',
+          lastCheckedAt: Date.now(),
+        })
+        return this.getSnapshot()
+      }
 
       this.emit({
         status: 'ready',

@@ -103,6 +103,7 @@ export const LibraryView: React.FC = () => {
       raw: listeningStatsService.getStats(),
       personality: listeningStatsService.getMusicPersonality(),
       topArtists: listeningStatsService.getTopArtists(5),
+      topTracks: listeningStatsService.getTopTracks(5),
       topGenres: listeningStatsService.getTopGenres(5),
       weekly: listeningStatsService.getLast7DaysActivity(),
     }
@@ -252,7 +253,48 @@ export const LibraryView: React.FC = () => {
             </div>
 
             {activeFilter === 'insights' && (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                <div className="p-4 rounded-2xl bg-[#0F111A] border border-white/10 space-y-2.5">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-[#94A3B8]">
+                    Your Most Played Songs
+                  </h4>
+                  {statsSnapshot.topTracks.length === 0 ? (
+                    <p className="text-xs text-[#94A3B8]">Play songs to populate your most played chart.</p>
+                  ) : (
+                    statsSnapshot.topTracks.map((t, idx) => (
+                      <div
+                        key={t.trackId}
+                        onClick={() =>
+                          playTrack({
+                            id: t.trackId,
+                            title: t.title,
+                            artist: t.artist,
+                            album: t.album || 'Single',
+                            albumId: 'insights',
+                            coverUrl: t.coverUrl || '',
+                            duration: Math.max(30, Math.round(t.seconds)),
+                            audioUrl: '',
+                            genre: 'Music',
+                            releaseYear: new Date().getFullYear(),
+                          })
+                        }
+                        className="flex items-center justify-between py-1.5 px-2 rounded-lg hover:bg-white/5 cursor-pointer gap-2"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span className="text-xs font-mono text-[#A78BFA] w-4 shrink-0">{idx + 1}.</span>
+                          <div className="min-w-0">
+                            <p className="text-xs font-semibold text-white truncate">{t.title}</p>
+                            <p className="text-[11px] text-[#94A3B8] truncate">{t.artist}</p>
+                          </div>
+                        </div>
+                        <span className="text-[11px] font-mono text-[#94A3B8] shrink-0">
+                          {t.plays} {t.plays === 1 ? 'play' : 'plays'}
+                        </span>
+                      </div>
+                    ))
+                  )}
+                </div>
+
                 <div className="p-4 rounded-2xl bg-[#0F111A] border border-white/10 space-y-2.5">
                   <h4 className="text-xs font-bold uppercase tracking-wider text-[#94A3B8]">
                     Your Most Played Artists

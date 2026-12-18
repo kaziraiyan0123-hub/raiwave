@@ -17,6 +17,7 @@ import { UpNextPanel } from './components/UpNextPanel'
 import { DedicatedVisualizerModal } from './components/visualizer/DedicatedVisualizerModal'
 import { OfficialWebsiteView } from './components/website/OfficialWebsiteView'
 import { AutoUpdateBanner } from './components/AutoUpdateBanner'
+import { ErrorBoundary } from './components/ErrorBoundary'
 
 function MainAppShell() {
   const { dynamicTheme, appMode } = usePlayer()
@@ -108,9 +109,11 @@ function MainAppShell() {
 
 function App() {
   return (
-    <PlayerProvider>
-      <MainAppShell />
-    </PlayerProvider>
+    <ErrorBoundary>
+      <PlayerProvider>
+        <MainAppShell />
+      </PlayerProvider>
+    </ErrorBoundary>
   )
 }
 

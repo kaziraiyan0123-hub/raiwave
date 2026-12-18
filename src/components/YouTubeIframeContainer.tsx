@@ -32,6 +32,8 @@ export const YouTubeIframeContainer: React.FC = () => {
 
   return (
     <div
+      data-testid="yt-dock"
+      style={!isVisible ? { zIndex: 1, opacity: 0.03 } : undefined}
       className={`overflow-hidden transition-all duration-300 ${
         isVisible
           ? `fixed z-40 bg-[#141A23]/95 backdrop-blur-xl border border-[#202A34] rounded-2xl shadow-2xl ${
@@ -39,7 +41,7 @@ export const YouTubeIframeContainer: React.FC = () => {
                 ? 'bottom-24 right-4 sm:right-6 sm:bottom-28 w-56 h-10'
                 : 'bottom-24 left-4 right-4 sm:left-auto sm:right-6 sm:bottom-28 w-auto sm:w-80 h-48 sm:h-52'
             }`
-          : 'fixed bottom-0 right-0 w-[240px] h-[180px] opacity-[0.01] pointer-events-none -z-10'
+          : 'fixed bottom-0 right-0 w-[200px] h-[120px] opacity-[0.03] pointer-events-none z-[1]'
       }`}
     >
       {/* Mini-dock header (only shown when visible) */}

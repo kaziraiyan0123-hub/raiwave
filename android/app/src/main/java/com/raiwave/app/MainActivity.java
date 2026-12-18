@@ -23,9 +23,11 @@ import android.webkit.ConsoleMessage;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.URLUtil;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
@@ -48,13 +50,16 @@ import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import org.json.JSONObject;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public class MainActivity extends AppCompatActivity {
 
+    private static final int PERMISSION_REQUEST_COMBINED = 100;
     private static final int PERMISSION_REQUEST_RECORD_AUDIO = 101;
     private static final int PERMISSION_REQUEST_POST_NOTIFICATIONS = 102;
     private static final String APP_URL = "https://raiwave.vercel.app/#app";
@@ -372,6 +377,61 @@ public class MainActivity extends AppCompatActivity {
                         "})()",
                         null
                 );
+            }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                super.onReceivedError(view, request, error);
+                if (request == null || !request.isForMainFrame()) return;
+                String reqUrl = request.getUrl() != null ? request.getUrl().toString() : "";
+                if (reqUrl.contains("raiwave-offline.local") || reqUrl.startsWith("data:")) return;
+
+                String safeDesc = "";
+                try {
+                    if (error != null && error.getDescription() != null) {
+                        safeDesc = error.getDescription().toString()
+                                .replace("&", "&amp;")
+                                .replace("<", "&lt;")
+                                .replace(">", "&gt;");
+                    }
+                } catch (Exception ignored) {}
+
+                String offlineHtml =
+                        "<!DOCTYPE html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'>" +
+                        "<style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;" +
+                        "background:#090D13;color:#F8FAFC;font-family:-apple-system,BlinkMacSystemFont,sans-serif;padding:24px;}" +
+                        ".card{max-width:360px;width:100%;background:#111622;border:1px solid rgba(139,92,246,0.3);" +
+                        "border-radius:24px;padding:28px;text-align:center;box-shadow:0 20px 50px rgba(0,0,0,0.6);}" +
+                        "h2{margin:0 0 8px;font-size:20px;color:#fff;}p{margin:0 0 20px;font-size:13px;line-height:1.5;color:#94A3B8;}" +
+                        "button{width:100%;padding:13px 16px;border:0;border-radius:999px;font-weight:700;font-size:14px;" +
+                        "background:linear-gradient(90deg,#8B5CF6,#6366F1);color:#fff;cursor:pointer;}</style></head><body>" +
+                        "<div class='card'><h2>Connection Interrupted</h2>" +
+                        "<p>RAIWAVE couldn&apos;t reach the server right now." +
+                        (safeDesc.isEmpty() ? "" : "<br><small style='color:#64748B'>" + safeDesc + "</small>") + "</p>" +
+                        "<button onclick=\"location.replace('" + APP_URL + "')\">Retry Connection</button></div></body></html>";
+
+                view.loadDataWithBaseURL("https://raiwave.vercel.app/", offlineHtml, "text/html", "UTF-8", APP_URL);
+            }
+
+            @Override
+            public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                Log.w("RAIWAVE_WEB", "WebView render process gone, recreating WebView safely");
+                runOnUiThread(() -> {
+                    try {
+                        if (webView != null) {
+                            if (webView.getParent() instanceof android.view.ViewGroup) {
+                                ((android.view.ViewGroup) webView.getParent()).removeView(webView);
+                            }
+                            webView.destroy();
+                        }
+                        webView = new BackgroundAudioWebView(MainActivity.this);
+                        webView.setBackgroundColor(Color.parseColor("#090D13"));
+                        setContentView(webView);
+                        configureWebView();
+                        webView.loadUrl(APP_URL);
+                    } catch (Exception ignored) {}
+                });
+                return true;
             }
         });
 
@@ -709,33 +769,49 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void checkPermissions() {
+        List<String> needed = new ArrayList<>();
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
                 != PackageManager.PERMISSION_GRANTED) {
-            ActivityCompat.requestPermissions(
-                    this,
-                    new String[]{Manifest.permission.RECORD_AUDIO},
-                    PERMISSION_REQUEST_RECORD_AUDIO
-            );
+            needed.add(Manifest.permission.RECORD_AUDIO);
         }
 
         // Post Notifications permission for Android 13+ (API 33+)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
                     != PackageManager.PERMISSION_GRANTED) {
-                ActivityCompat.requestPermissions(
-                        this,
-                        new String[]{Manifest.permission.POST_NOTIFICATIONS},
-                        PERMISSION_REQUEST_POST_NOTIFICATIONS
-                );
+                needed.add(Manifest.permission.POST_NOTIFICATIONS);
             }
+        }
+
+        if (!needed.isEmpty()) {
+            ActivityCompat.requestPermissions(
+                    this,
+                    needed.toArray(new String[0]),
+                    PERMISSION_REQUEST_COMBINED
+            );
         }
     }
 
     @Override
     public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode == PERMISSION_REQUEST_RECORD_AUDIO) {
-            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+        if (requestCode == PERMISSION_REQUEST_RECORD_AUDIO || requestCode == PERMISSION_REQUEST_COMBINED) {
+            boolean audioGranted = false;
+            if (requestCode == PERMISSION_REQUEST_RECORD_AUDIO) {
+                audioGranted = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            } else {
+                for (int i = 0; i < permissions.length; i++) {
+                    if (Manifest.permission.RECORD_AUDIO.equals(permissions[i])) {
+                        audioGranted = i < grantResults.length && grantResults[i] == PackageManager.PERMISSION_GRANTED;
+                        break;
+                    }
+                }
+                if (!audioGranted) {
+                    audioGranted = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+                            == PackageManager.PERMISSION_GRANTED;
+                }
+            }
+            if (audioGranted) {
                 if (pendingPermissionRequest != null) {
                     pendingPermissionRequest.grant(pendingPermissionRequest.getResources());
                     pendingPermissionRequest = null;

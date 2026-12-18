@@ -13,11 +13,22 @@ export interface ListeningSessionEntry {
   seconds: number
 }
 
+export interface TrackListeningEntry {
+  trackId: string
+  title: string
+  artist: string
+  coverUrl?: string
+  album?: string
+  seconds: number
+  plays: number
+}
+
 export interface ListeningStatsStore {
   totalSecondsListened: number
   totalPlaysStarted: number
   dailySeconds: Record<string, number> // YYYY-MM-DD -> seconds
   artistSeconds: Record<string, { name: string; seconds: number; plays: number }>
+  trackSeconds: Record<string, TrackListeningEntry>
   genreSeconds: Record<string, number>
   hourBuckets: Record<string, number> // "0".."23" -> seconds
   recentSessions: ListeningSessionEntry[]
@@ -38,6 +49,7 @@ const DEFAULT_STORE: ListeningStatsStore = {
   totalPlaysStarted: 0,
   dailySeconds: {},
   artistSeconds: {},
+  trackSeconds: {},
   genreSeconds: {},
   hourBuckets: {},
   recentSessions: [],
@@ -54,19 +66,49 @@ function getDateKey(ts = Date.now()): string {
 function readStore(): ListeningStatsStore {
   try {
     const raw = localStorage.getItem(LISTENING_STATS_KEY)
-    if (!raw) return { ...DEFAULT_STORE, dailySeconds: {}, artistSeconds: {}, genreSeconds: {}, hourBuckets: {}, recentSessions: [] }
+    if (!raw) {
+      return {
+        ...DEFAULT_STORE,
+        dailySeconds: {},
+        artistSeconds: {},
+        trackSeconds: {},
+        genreSeconds: {},
+        hourBuckets: {},
+        recentSessions: [],
+      }
+    }
     const parsed = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object') {
+      return {
+        ...DEFAULT_STORE,
+        dailySeconds: {},
+        artistSeconds: {},
+        trackSeconds: {},
+        genreSeconds: {},
+        hourBuckets: {},
+        recentSessions: [],
+      }
+    }
     return {
       totalSecondsListened: Number(parsed.totalSecondsListened) || 0,
       totalPlaysStarted: Number(parsed.totalPlaysStarted) || 0,
       dailySeconds: parsed.dailySeconds && typeof parsed.dailySeconds === 'object' ? parsed.dailySeconds : {},
       artistSeconds: parsed.artistSeconds && typeof parsed.artistSeconds === 'object' ? parsed.artistSeconds : {},
+      trackSeconds: parsed.trackSeconds && typeof parsed.trackSeconds === 'object' ? parsed.trackSeconds : {},
       genreSeconds: parsed.genreSeconds && typeof parsed.genreSeconds === 'object' ? parsed.genreSeconds : {},
       hourBuckets: parsed.hourBuckets && typeof parsed.hourBuckets === 'object' ? parsed.hourBuckets : {},
       recentSessions: Array.isArray(parsed.recentSessions) ? parsed.recentSessions : [],
     }
   } catch {
-    return { ...DEFAULT_STORE, dailySeconds: {}, artistSeconds: {}, genreSeconds: {}, hourBuckets: {}, recentSessions: [] }
+    return {
+      ...DEFAULT_STORE,
+      dailySeconds: {},
+      artistSeconds: {},
+      trackSeconds: {},
+      genreSeconds: {},
+      hourBuckets: {},
+      recentSessions: [],
+    }
   }
 }
 
@@ -111,6 +153,24 @@ export const listeningStatsService = {
       plays: prevArtist.plays + 1,
     }
 
+    const prevTrack = store.trackSeconds[track.id] || {
+      trackId: track.id,
+      title: track.title,
+      artist: track.artist || 'Unknown Artist',
+      coverUrl: track.coverUrl,
+      album: track.album,
+      seconds: 0,
+      plays: 0,
+    }
+    store.trackSeconds[track.id] = {
+      ...prevTrack,
+      title: track.title,
+      artist: track.artist || prevTrack.artist,
+      coverUrl: track.coverUrl || prevTrack.coverUrl,
+      album: track.album || prevTrack.album,
+      plays: prevTrack.plays + 1,
+    }
+
     const now = Date.now()
     const topRecent = store.recentSessions[0]
     if (!topRecent || topRecent.trackId !== track.id || now - topRecent.startedAt > 120_000) {
@@ -148,6 +208,24 @@ export const listeningStatsService = {
       plays: prevArtist.plays,
     }
 
+    const prevTrack = store.trackSeconds[track.id] || {
+      trackId: track.id,
+      title: track.title,
+      artist: track.artist || 'Unknown Artist',
+      coverUrl: track.coverUrl,
+      album: track.album,
+      seconds: 0,
+      plays: 0,
+    }
+    store.trackSeconds[track.id] = {
+      ...prevTrack,
+      title: track.title || prevTrack.title,
+      artist: track.artist || prevTrack.artist,
+      coverUrl: track.coverUrl || prevTrack.coverUrl,
+      album: track.album || prevTrack.album,
+      seconds: Math.round((prevTrack.seconds + safeDelta) * 10) / 10,
+    }
+
     if (track.genre && track.genre.trim()) {
       const gKey = track.genre.trim()
       store.genreSeconds[gKey] = Math.round(((store.genreSeconds[gKey] || 0) + safeDelta) * 10) / 10
@@ -165,6 +243,14 @@ export const listeningStatsService = {
     const store = readStore()
     return Object.values(store.artistSeconds)
       .sort((a, b) => b.seconds - a.seconds || b.plays - a.plays)
+      .slice(0, limit)
+  },
+
+  getTopTracks(limit = 5): TrackListeningEntry[] {
+    const store = readStore()
+    return Object.values(store.trackSeconds)
+      .filter((t) => t && t.trackId && t.title && (t.plays > 0 || t.seconds > 0))
+      .sort((a, b) => b.plays - a.plays || b.seconds - a.seconds)
       .slice(0, limit)
   },
 

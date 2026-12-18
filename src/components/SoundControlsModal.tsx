@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react'
-import { Sliders, Moon, RotateCcw, Power, X, Info, Volume2, Square, CheckCircle2 } from 'lucide-react'
+import { Sliders, Moon, RotateCcw, Power, X, Info, Volume2, Square, CheckCircle2, Wifi } from 'lucide-react'
 import { usePlayer } from '../context/PlayerContext'
 import {
   visualizerAudioService,
@@ -7,6 +7,7 @@ import {
   EQ_PRESETS,
   type EqPresetId,
 } from '../services/visualizerAudioService'
+import { DATA_SAVER_STORAGE_KEY, DATA_SAVER_EVENT, getNetworkState } from '../utils/networkImage'
 
 interface SoundControlsModalProps {
   isOpen: boolean
@@ -35,6 +36,16 @@ export const SoundControlsModal: React.FC<SoundControlsModalProps> = ({ isOpen, 
   } = usePlayer()
 
   const [isPreviewPlaying, setIsPreviewPlaying] = useState(false)
+  const [dataSaver, setDataSaver] = useState(() => getNetworkState().dataSaverEnabled)
+
+  const toggleDataSaver = () => {
+    const next = !dataSaver
+    setDataSaver(next)
+    try {
+      localStorage.setItem(DATA_SAVER_STORAGE_KEY, next ? 'true' : 'false')
+      window.dispatchEvent(new CustomEvent(DATA_SAVER_EVENT, { detail: { enabled: next } }))
+    } catch {}
+  }
 
   useEffect(() => {
     if (!isOpen) {
@@ -245,6 +256,35 @@ export const SoundControlsModal: React.FC<SoundControlsModalProps> = ({ isOpen, 
                 {mins} min
               </button>
             ))}
+          </div>
+        </div>
+
+        {/* Data Saver Mode Section */}
+        <div className="pt-2 border-t border-white/10">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2 min-w-0">
+              <Wifi className="w-4 h-4 text-[#A78BFA] shrink-0" />
+              <div className="min-w-0">
+                <p className="text-xs font-bold uppercase tracking-wider text-white/90">Data Saver Mode</p>
+                <p className="text-[11px] text-[#94A3B8]">
+                  Uses lighter artwork and reduces background network requests on weak or metered connections
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={dataSaver}
+              data-testid="data-saver-toggle"
+              onClick={toggleDataSaver}
+              className={`px-3 py-1.5 rounded-full text-xs font-bold border transition-all cursor-pointer shrink-0 ${
+                dataSaver
+                  ? 'bg-[#8B5CF6]/25 border-[#8B5CF6]/50 text-white'
+                  : 'bg-[#161926] border-white/10 text-[#94A3B8] hover:text-white'
+              }`}
+            >
+              {dataSaver ? 'On' : 'Off'}
+            </button>
           </div>
         </div>
       </div>

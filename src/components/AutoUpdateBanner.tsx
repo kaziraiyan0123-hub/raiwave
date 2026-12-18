@@ -4,7 +4,7 @@ import { autoUpdateService, type AutoUpdateSnapshot } from '../services/autoUpda
 import { usePlayer } from '../context/PlayerContext'
 
 export const AutoUpdateBanner: React.FC = () => {
-  const { isPlaying } = usePlayer()
+  const { isPlaying, currentTrack } = usePlayer()
   const [snap, setSnap] = useState<AutoUpdateSnapshot>(() => autoUpdateService.getSnapshot())
   const [dismissedBuildId, setDismissedBuildId] = useState<string | null>(null)
   const [isApplying, setIsApplying] = useState(false)
@@ -14,14 +14,14 @@ export const AutoUpdateBanner: React.FC = () => {
     return autoUpdateService.subscribe(setSnap)
   }, [])
 
-  // Auto-apply silently when update files are ready AND user isn't playing audio or typing in an input
+  // Auto-apply silently ONLY when update files are ready, no track is loaded/playing, and user isn't typing
   useEffect(() => {
     if (snap.status !== 'ready' || !snap.remoteManifest?.buildId) return
     const targetBuild = snap.remoteManifest.buildId
 
     if (autoUpdateService.wasBuildAlreadyAppliedThisSession(targetBuild)) return
     if (dismissedBuildId === targetBuild) return
-    if (isPlaying) return
+    if (isPlaying || currentTrack !== null) return
 
     const activeEl = typeof document !== 'undefined' ? document.activeElement : null
     const isTyping =
@@ -36,7 +36,7 @@ export const AutoUpdateBanner: React.FC = () => {
     }, 1200)
 
     return () => window.clearTimeout(timer)
-  }, [snap.status, snap.remoteManifest?.buildId, isPlaying, dismissedBuildId])
+  }, [snap.status, snap.remoteManifest?.buildId, isPlaying, currentTrack, dismissedBuildId])
 
   if (snap.status !== 'ready' || !snap.remoteManifest?.buildId) {
     return null

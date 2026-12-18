@@ -203,6 +203,33 @@ interface PlayerContextType {
 }
 
 const QUEUE_STORAGE_KEY = 'raiwave_queue_v1'
+const LAST_SESSION_KEY = 'raiwave_last_session_v1'
+const PERMANENT_YT_EMBED_ERRORS = new Set([100, 101, 150, 153])
+
+function safeParseArray<T>(raw: string | null): T[] {
+  if (!raw) return []
+  try {
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed : []
+  } catch {
+    return []
+  }
+}
+
+function loadSavedSession(): { track: Track | null; currentTime: number } {
+  try {
+    const raw = localStorage.getItem(LAST_SESSION_KEY)
+    if (!raw) return { track: null, currentTime: 0 }
+    const parsed = JSON.parse(raw) as { track?: Track; currentTime?: number }
+    if (parsed?.track && parsed.track.id && parsed.track.title) {
+      return {
+        track: parsed.track,
+        currentTime: Math.max(0, Number(parsed.currentTime) || 0),
+      }
+    }
+  } catch {}
+  return { track: null, currentTime: 0 }
+}
 
 function dedupTracksById(list: Track[]): Track[] {
   const seen = new Set<string>()
@@ -249,10 +276,11 @@ const PlayerContext = createContext<PlayerContextType | null>(null)
 
 export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const initialQueueState = useMemo(() => loadSavedQueueState(), [])
+  const initialSession = useMemo(() => loadSavedSession(), [])
 
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const currentEngineRef = useRef<'audio' | 'youtube'>('audio')
-  const currentTrackRef = useRef<Track | null>(null)
+  const currentTrackRef = useRef<Track | null>(initialSession.track)
   const repeatModeRef = useRef<RepeatMode>('off')
   const queueRef = useRef<Track[]>(initialQueueState.queue)
   const queueIndexRef = useRef<number>(initialQueueState.queueIndex)
@@ -260,6 +288,10 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const isShuffleRef = useRef<boolean>(false)
   const blockedVideoIdsRef = useRef<Set<string>>(new Set())
   const playRequestIdRef = useRef<number>(0)
+  const recoveryAttemptsRef = useRef<number>(0)
+  const sessionRestoredNeedsLoadRef = useRef<boolean>(Boolean(initialSession.track))
+  const restoredSeekTargetRef = useRef<number>(initialSession.currentTime)
+  const lastSessionWriteAtRef = useRef<number>(0)
   const lastPlayTimeRef = useRef<number>(0)
   const lastBlobUrlRef = useRef<string | null>(null)
   const artistRequestIdRef = useRef<number>(0)
@@ -268,11 +300,11 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const isMobilePlayerOpenRef = useRef<boolean>(false)
   const isDedicatedVisualizerOpenRef = useRef<boolean>(false)
 
-  // Current track & queue state (Default idle - starts clean, persisted queue)
-  const [currentTrack, setCurrentTrack] = useState<Track | null>(null)
+  // Current track & queue state (restores paused last session cleanly without autoplaying)
+  const [currentTrack, setCurrentTrack] = useState<Track | null>(initialSession.track)
   const [isPlaying, setIsPlaying] = useState<boolean>(false)
-  const [currentTime, setCurrentTime] = useState<number>(0)
-  const [duration, setDuration] = useState<number>(0)
+  const [currentTime, setCurrentTime] = useState<number>(initialSession.currentTime)
+  const [duration, setDuration] = useState<number>(initialSession.track?.duration || 0)
   const [volume, setVolumeState] = useState<number>(0.85)
   const [isMuted, setIsMuted] = useState<boolean>(false)
   const [repeatMode, setRepeatMode] = useState<RepeatMode>('off')
@@ -295,8 +327,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }
   const [history, setHistory] = useState<Track[]>(() => {
     try {
-      const saved = localStorage.getItem('raiwave_recently_played')
-      if (saved) return JSON.parse(saved)
+      return dedupTracksById(safeParseArray<Track>(localStorage.getItem('raiwave_recently_played')))
     } catch {}
     return []
   })
@@ -543,8 +574,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const toggleRecorder = () => setIsRecorderOpen((prev) => !prev)
   const [recordings, setRecordings] = useState<AudioRecording[]>(() => {
     try {
-      const saved = localStorage.getItem('raiwave_recordings')
-      return saved ? JSON.parse(saved) : []
+      return safeParseArray<AudioRecording>(localStorage.getItem('raiwave_recordings'))
     } catch {
       return []
     }
@@ -828,8 +858,11 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const [userPlaylists, setUserPlaylists] = useState<Playlist[]>(() => {
     try {
-      const saved = localStorage.getItem('raiwave_user_playlists') || localStorage.getItem('spotiflow_user_playlists')
-      return saved ? JSON.parse(saved) : []
+      const raw = localStorage.getItem('raiwave_user_playlists') || localStorage.getItem('spotiflow_user_playlists')
+      return safeParseArray<Playlist>(raw).map((pl) => ({
+        ...pl,
+        tracks: Array.isArray(pl.tracks) ? dedupTracksById(pl.tracks) : [],
+      }))
     } catch {
       return []
     }
@@ -1011,24 +1044,42 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         if (currentEngineRef.current !== 'youtube') return
         console.warn('YouTube player error code:', code)
         const track = currentTrackRef.current
+        const failedReqId = playRequestIdRef.current
+        const resumePos = currentTimeRef.current > 4 ? Math.floor(currentTimeRef.current) : 0
         if (!track) return
 
-        if (track.youtubeId) {
+        // Prevent infinite recovery loops on flaky mobile connections
+        if (recoveryAttemptsRef.current >= 1) {
+          setIsPlaying(false)
+          showToast(`⚠️ Playback interrupted for "${track.title}". Tap Play to retry.`)
+          return
+        }
+        recoveryAttemptsRef.current += 1
+
+        // Only blacklist an embed ID when YouTube reports permanent unavailability / embed disablement
+        if (track.youtubeId && PERMANENT_YT_EMBED_ERRORS.has(code)) {
           blockedVideoIdsRef.current.add(track.youtubeId)
+        } else if (track.youtubeId) {
+          // Transient error mid-track: resume the SAME verified video at saved position without switching songs!
+          youtubeService.loadVideo(track.youtubeId, true, resumePos)
+          return
         }
 
-        // If embed is restricted (101/150) or failed, search for verified alternative embeddable stream
         const excludeList = Array.from(blockedVideoIdsRef.current)
         youtubeService
-          .loadSearchQuery(`${track.artist} - ${track.title}`, excludeList)
+          .loadSearchQuery(
+            { title: track.title, artist: track.artist, durationSec: track.duration },
+            excludeList
+          )
           .then((newId) => {
-            if (newId && currentTrackRef.current?.id === track.id) {
+            if (playRequestIdRef.current !== failedReqId || currentTrackRef.current?.id !== track.id) return
+            if (newId) {
               const updatedTrack = { ...track, youtubeId: newId }
               currentTrackRef.current = updatedTrack
               setCurrentTrack(updatedTrack)
               const q = queueRef.current.map((qt) => (qt.id === track.id ? updatedTrack : qt))
               syncQueueState(q, queueIndexRef.current)
-              youtubeService.loadVideo(newId, true)
+              youtubeService.loadVideo(newId, true, resumePos)
               return
             }
 
@@ -1036,14 +1087,14 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               currentEngineRef.current = 'audio'
               setActiveEngine('audio')
               audioRef.current.src = track.audioUrl
-              audioRef.current.currentTime = 0
+              audioRef.current.currentTime = resumePos
               audioRef.current.play().catch(() => {})
               return
             }
 
-            // Never silently play an unrelated song
+            // Never silently substitute an unrelated song
             setIsPlaying(false)
-            showToast(`⚠️ "${track.title}" cannot be embedded. Please select an alternate version.`)
+            showToast(`⚠️ "${track.title}" cannot be embedded. Please select another track.`)
           })
       },
     })
@@ -1061,37 +1112,69 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   // 4. MediaSession API setup & Mobile Background Audio Session
   const backgroundAudioRef = useRef<HTMLAudioElement | null>(null)
   const isPlayingRef = useRef(isPlaying)
-  const togglePlayRef = useRef<() => void>(() => {})
+  const explicitPlayRef = useRef<() => void>(() => {})
+  const explicitPauseRef = useRef<() => void>(() => {})
   const prevTrackRef = useRef<() => void>(() => {})
   const nextTrackRef = useRef<() => void>(() => {})
   const seekRef = useRef<(secs: number) => void>(() => {})
   const currentTimeRef = useRef(currentTime)
   const durationRef = useRef(duration)
 
+  // Note: Inside the Android APK, MediaNotificationService + BackgroundAudioWebView maintain
+  // background playback natively, so keeping an extra silent looping <audio> tag was redundant and
+  // competed with YouTube IFrame audio focus after ~10 seconds. Only keep silent WebAudio keepalive
+  // strictly for Safari/mobile browser tabs without native AndroidMedia bridge.
   useEffect(() => {
-    // Silent audio element to keep mobile background audio session and notification active
-    const bgAudio = new Audio('data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA')
-    bgAudio.loop = true
-    bgAudio.volume = 0.01
-    backgroundAudioRef.current = bgAudio
+    const isAndroidNative = Boolean((window as unknown as { AndroidMedia?: unknown }).AndroidMedia)
+    if (isAndroidNative || activeEngine === 'audio') {
+      if (backgroundAudioRef.current) {
+        backgroundAudioRef.current.pause()
+      }
+      return
+    }
+    if (!backgroundAudioRef.current) {
+      const bgAudio = new Audio(
+        'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA'
+      )
+      bgAudio.loop = true
+      bgAudio.volume = 0.005
+      backgroundAudioRef.current = bgAudio
+    }
+    if (isPlaying) {
+      backgroundAudioRef.current.play().catch(() => {})
+    } else {
+      backgroundAudioRef.current.pause()
+    }
+  }, [isPlaying, activeEngine])
+
+  useEffect(() => {
     return () => {
-      bgAudio.pause()
+      backgroundAudioRef.current?.pause()
     }
   }, [])
 
+  // Persist last playing track & timestamp cleanly so reopening the app restores session state
   useEffect(() => {
-    if (isPlaying) {
-      backgroundAudioRef.current?.play().catch(() => {})
-    } else {
-      backgroundAudioRef.current?.pause()
-    }
-  }, [isPlaying])
+    if (!currentTrack) return
+    const now = Date.now()
+    if (isPlaying && now - lastSessionWriteAtRef.current < 4000) return
+    lastSessionWriteAtRef.current = now
+    try {
+      localStorage.setItem(
+        LAST_SESSION_KEY,
+        JSON.stringify({
+          track: currentTrack,
+          currentTime: Math.max(0, Math.floor(currentTime)),
+        })
+      )
+    } catch {}
+  }, [currentTrack, isPlaying, Math.floor(currentTime)])
 
-  // Stable MediaSession Action Handlers (registered once)
+  // Stable MediaSession Action Handlers (explicit play vs pause — never toggle blindly!)
   useEffect(() => {
     if ('mediaSession' in navigator) {
-      navigator.mediaSession.setActionHandler('play', () => togglePlayRef.current())
-      navigator.mediaSession.setActionHandler('pause', () => togglePlayRef.current())
+      navigator.mediaSession.setActionHandler('play', () => explicitPlayRef.current())
+      navigator.mediaSession.setActionHandler('pause', () => explicitPauseRef.current())
       navigator.mediaSession.setActionHandler('previoustrack', () => prevTrackRef.current())
       navigator.mediaSession.setActionHandler('nexttrack', () => nextTrackRef.current())
       navigator.mediaSession.setActionHandler('seekto', (details) => {
@@ -1319,8 +1402,8 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     })
   }, [currentTrack?.id, queue.length])
 
-  const startOnlinePlayback = (track: Track, shouldPlay: boolean, reqId: number) => {
-    // TIER 1: YouTube Full-Length Audio/Video Stream (Streams the FULL song from start to finish)
+  const startOnlinePlayback = (track: Track, shouldPlay: boolean, reqId: number, startSeconds = 0) => {
+    // TIER 1: YouTube Full-Length Audio/Video Stream
     if (track.youtubeId || track.source === 'youtube') {
       currentEngineRef.current = 'youtube'
       setActiveEngine('youtube')
@@ -1331,14 +1414,17 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
 
       if (track.youtubeId) {
-        youtubeService.loadVideo(track.youtubeId, shouldPlay)
+        youtubeService.loadVideo(track.youtubeId, shouldPlay, startSeconds)
       } else {
-        showToast(`▶ Loading full song: ${track.title}`)
-        youtubeService.loadSearchQuery(`${track.artist} - ${track.title}`).then((vid) => {
-          if (playRequestIdRef.current !== reqId) return
-          if (vid) {
-            const updatedTrack = { ...track, youtubeId: vid }
-            if (currentTrackRef.current?.id === track.id) {
+        // Immediately stop any previous YouTube audio while resolving exact ID for the newly selected track!
+        youtubeService.pause()
+        showToast(`▶ Loading song: ${track.title}`)
+        youtubeService
+          .loadSearchQuery({ title: track.title, artist: track.artist, durationSec: track.duration })
+          .then((vid) => {
+            if (playRequestIdRef.current !== reqId) return
+            if (vid && currentTrackRef.current?.id === track.id) {
+              const updatedTrack = { ...track, youtubeId: vid }
               currentTrackRef.current = updatedTrack
               setCurrentTrack(updatedTrack)
               const q = queueRef.current.map((qt) => (qt.id === track.id ? updatedTrack : qt))
@@ -1350,16 +1436,15 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 audioRef.current.removeAttribute('src')
                 audioRef.current.load()
               }
-              youtubeService.loadVideo(vid, shouldPlay)
+              youtubeService.loadVideo(vid, shouldPlay, startSeconds)
+            } else if (!vid && currentTrackRef.current?.id === track.id) {
+              setIsPlaying(false)
+              showToast(`⚠️ Exact audio stream unavailable for "${track.title}".`)
             }
-          } else {
-            setIsPlaying(false)
-            showToast(`⚠️ No stream found for "${track.title}". Please try an alternative.`)
-          }
-        })
+          })
       }
     }
-    // TIER 2: Dedicated Full Audio File (e.g. Full Creator / Local MP3 Stream)
+    // TIER 2: Dedicated Full Audio File (e.g. Personal Recording / Local MP3 Stream)
     else if (track.audioUrl && audioRef.current) {
       currentEngineRef.current = 'audio'
       setActiveEngine('audio')
@@ -1376,17 +1461,18 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         audio.removeAttribute('crossorigin')
       }
       audio.src = track.audioUrl
-      audio.currentTime = 0
+      audio.currentTime = Math.max(0, startSeconds)
 
       if (shouldPlay) {
         visualizerAudioService.stopEqPreviewTone()
         visualizerAudioService.resumeContext()
         audio.play().catch((err) => {
-          console.warn('Audio play error, activating YouTube backup:', err)
+          if (playRequestIdRef.current !== reqId) return
+          console.warn('Audio play error, checking fallback:', err)
           if (track.youtubeId) {
             currentEngineRef.current = 'youtube'
             setActiveEngine('youtube')
-            youtubeService.loadVideo(track.youtubeId, true)
+            youtubeService.loadVideo(track.youtubeId, true, startSeconds)
           } else {
             setIsPlaying(false)
             showToast(`Could not play "${track.title}".`)
@@ -1394,33 +1480,41 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         })
       }
     }
-    // TIER 3: Universal query resolution on YouTube
+    // TIER 3: Universal structured lookup on YouTube
     else {
       currentEngineRef.current = 'youtube'
       setActiveEngine('youtube')
-      if (audioRef.current) audioRef.current.pause()
-      youtubeService.loadSearchQuery(`${track.artist} - ${track.title}`).then((vid) => {
-        if (playRequestIdRef.current !== reqId) return
-        if (vid) {
-          const updatedTrack = { ...track, youtubeId: vid }
-          if (currentTrackRef.current?.id === track.id) {
+      youtubeService.pause()
+      if (audioRef.current) {
+        audioRef.current.pause()
+        audioRef.current.removeAttribute('src')
+        audioRef.current.load()
+      }
+      youtubeService
+        .loadSearchQuery({ title: track.title, artist: track.artist, durationSec: track.duration })
+        .then((vid) => {
+          if (playRequestIdRef.current !== reqId) return
+          if (vid && currentTrackRef.current?.id === track.id) {
+            const updatedTrack = { ...track, youtubeId: vid }
             currentTrackRef.current = updatedTrack
             setCurrentTrack(updatedTrack)
             const q = queueRef.current.map((qt) => (qt.id === track.id ? updatedTrack : qt))
             syncQueueState(q, queueIndexRef.current)
-            youtubeService.loadVideo(vid, shouldPlay)
+            youtubeService.loadVideo(vid, shouldPlay, startSeconds)
+          } else if (!vid && currentTrackRef.current?.id === track.id) {
+            setIsPlaying(false)
+            showToast(`⚠️ Audio stream not found for "${track.title}"`)
           }
-        } else {
-          setIsPlaying(false)
-          showToast(`⚠️ Audio stream not found for "${track.title}"`)
-        }
-      })
+        })
     }
   }
 
   // Central Playback Engine Router
-  const loadAndPlayTrack = (track: Track, shouldPlay = true) => {
+  const loadAndPlayTrack = (track: Track, shouldPlay = true, startSeconds = 0) => {
     const reqId = ++playRequestIdRef.current
+    recoveryAttemptsRef.current = 0
+    sessionRestoredNeedsLoadRef.current = false
+    restoredSeekTargetRef.current = 0
     if (lastBlobUrlRef.current) {
       try {
         URL.revokeObjectURL(lastBlobUrlRef.current)
@@ -1430,11 +1524,13 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     setCurrentTrack(track)
     currentTrackRef.current = track
-    setCurrentTime(0)
+    setCurrentTime(Math.max(0, startSeconds))
     setDuration(track.duration || 180)
     if (shouldPlay) {
       setIsPlaying(true)
       lastPlayTimeRef.current = Date.now()
+    } else {
+      setIsPlaying(false)
     }
 
     showToast(`▶ Now Playing: ${track.title} • ${track.artist}`)
@@ -1472,11 +1568,12 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             audioRef.current.removeAttribute('crossorigin')
           }
           audioRef.current.src = playableUrl
-          audioRef.current.currentTime = 0
+          audioRef.current.currentTime = Math.max(0, startSeconds)
           if (shouldPlay) {
             visualizerAudioService.stopEqPreviewTone()
             visualizerAudioService.resumeContext()
             audioRef.current.play().catch(() => {
+              if (playRequestIdRef.current !== reqId) return
               setIsPlaying(false)
               showToast(`Unable to play offline audio for "${track.title}".`)
             })
@@ -1490,11 +1587,11 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           setIsPlaying(false)
           showToast(`Offline copy unavailable for "${track.title}". Connect to stream.`)
         } else {
-          startOnlinePlayback(track, shouldPlay, reqId)
+          startOnlinePlayback(track, shouldPlay, reqId, startSeconds)
         }
       })
     } else {
-      startOnlinePlayback(track, shouldPlay, reqId)
+      startOnlinePlayback(track, shouldPlay, reqId, startSeconds)
     }
 
     // Add to history & listening stats
@@ -1588,7 +1685,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const cleanQuery = query.trim()
     if (!cleanQuery) return
 
-    showToast(`Searching & Streaming "${cleanQuery}"...`)
+    showToast(`Searching "${cleanQuery}"...`)
 
     try {
       const results = await searchGlobalMusic(cleanQuery)
@@ -1596,42 +1693,42 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         playTrack(results[0], results)
         return
       }
+      const resolvedVid = await youtubeService.loadSearchQuery(cleanQuery)
+      if (resolvedVid) {
+        const resolvedTrack: Track = {
+          id: `yt-${resolvedVid}`,
+          title: cleanQuery,
+          artist: 'Search Stream',
+          album: 'Universal Catalog',
+          duration: 210,
+          coverUrl: `https://img.youtube.com/vi/${resolvedVid}/hqdefault.jpg`,
+          youtubeId: resolvedVid,
+          source: 'youtube',
+          genre: 'Streaming',
+          releaseYear: new Date().getFullYear(),
+          color: '#8B5CF6',
+        }
+        playTrack(resolvedTrack, [resolvedTrack, ...queueRef.current])
+        return
+      }
+      showToast(`No playable match found for "${cleanQuery}"`)
     } catch {
-      // ignore
+      showToast(`Unable to search "${cleanQuery}" while offline`)
     }
-
-    const newTrack: Track = {
-      id: `search-stream-${Date.now()}`,
-      title: cleanQuery,
-      artist: 'Official Music Stream',
-      album: 'Universal Catalog',
-      duration: 210,
-      coverUrl: 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=600&auto=format&fit=crop&q=80',
-      source: 'youtube',
-      genre: 'Streaming',
-      releaseYear: new Date().getFullYear(),
-      color: '#8B5CF6',
-    }
-
-    setCurrentTrack(newTrack)
-    currentTrackRef.current = newTrack
-    currentEngineRef.current = 'youtube'
-    setActiveEngine('youtube')
-    setCurrentTime(0)
-    setDuration(210)
-    const nextQueue = [newTrack, ...queueRef.current]
-    originalQueueRef.current = nextQueue
-    syncQueueState(nextQueue, 0)
-
-    if (audioRef.current) audioRef.current.pause()
-    youtubeService.loadSearchQuery(cleanQuery)
-    setIsPlaying(true)
-
-    setHistory((prev) => [newTrack, ...prev.filter((t) => t.id !== newTrack.id)].slice(0, 30))
   }
 
-  const togglePlay = () => {
-    if (!currentTrack) {
+  const explicitPause = () => {
+    if (currentEngineRef.current === 'audio' && audioRef.current) {
+      audioRef.current.pause()
+    } else {
+      youtubeService.pause()
+    }
+    setIsPlaying(false)
+  }
+
+  const explicitPlay = () => {
+    const active = currentTrackRef.current
+    if (!active) {
       const curQueue = queueRef.current
       if (curQueue.length > 0) {
         const idx = Math.max(0, Math.min(queueIndexRef.current, curQueue.length - 1))
@@ -1640,29 +1737,35 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       return
     }
 
-    if (isPlaying) {
-      if (currentEngineRef.current === 'audio' && audioRef.current) {
-        audioRef.current.pause()
-      } else {
-        youtubeService.pause()
-      }
-      setIsPlaying(false)
+    // If track was restored in paused state across app restart, load its source cleanly at saved offset
+    if (sessionRestoredNeedsLoadRef.current) {
+      const resumeAt = restoredSeekTargetRef.current || 0
+      loadAndPlayTrack(active, true, resumeAt)
+      return
+    }
+
+    lastPlayTimeRef.current = Date.now()
+    if (currentEngineRef.current === 'audio' && audioRef.current) {
+      visualizerAudioService.stopEqPreviewTone()
+      visualizerAudioService.resumeContext()
+      audioRef.current.play().catch(() => {
+        if (active.youtubeId) {
+          currentEngineRef.current = 'youtube'
+          setActiveEngine('youtube')
+          youtubeService.play()
+        }
+      })
     } else {
-      lastPlayTimeRef.current = Date.now()
-      if (currentEngineRef.current === 'audio' && audioRef.current) {
-        visualizerAudioService.stopEqPreviewTone()
-        visualizerAudioService.resumeContext()
-        audioRef.current.play().catch(() => {
-          if (currentTrack.youtubeId) {
-            currentEngineRef.current = 'youtube'
-            setActiveEngine('youtube')
-            youtubeService.play()
-          }
-        })
-      } else {
-        youtubeService.play()
-      }
-      setIsPlaying(true)
+      youtubeService.play()
+    }
+    setIsPlaying(true)
+  }
+
+  const togglePlay = () => {
+    if (isPlayingRef.current) {
+      explicitPause()
+    } else {
+      explicitPlay()
     }
   }
 
@@ -1763,7 +1866,8 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   // Keep MediaSession & overlay refs continuously updated with latest functions and values
   useEffect(() => {
-    togglePlayRef.current = togglePlay
+    explicitPlayRef.current = explicitPlay
+    explicitPauseRef.current = explicitPause
     prevTrackRef.current = prevTrack
     nextTrackRef.current = nextTrack
     seekRef.current = seek
@@ -1772,22 +1876,22 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     durationRef.current = duration
     isMobilePlayerOpenRef.current = isMobilePlayerOpen
     isDedicatedVisualizerOpenRef.current = isDedicatedVisualizerOpen
-  }, [togglePlay, prevTrack, nextTrack, seek, isPlaying, currentTime, duration, isMobilePlayerOpen, isDedicatedVisualizerOpen])
+  }, [explicitPlay, explicitPause, prevTrack, nextTrack, seek, isPlaying, currentTime, duration, isMobilePlayerOpen, isDedicatedVisualizerOpen])
 
-  // Native Android Media Notification Callback bridge (registered once; uses refs)
+  // Native Android Media Notification Callback bridge (registered once; uses explicit refs)
   useEffect(() => {
     ;(window as any).__raiwaveMediaControl = (action: string) => {
       if (action === 'play') {
-        if (!isPlayingRef.current) togglePlayRef.current()
+        if (!isPlayingRef.current) explicitPlayRef.current()
       } else if (action === 'pause') {
-        // Protect against spurious audiofocus loss from native notification service within 3.5s of starting playback
         if (Date.now() - lastPlayTimeRef.current < 3500) {
           console.warn('Ignoring premature audiofocus pause event from native service')
           return
         }
-        if (isPlayingRef.current) togglePlayRef.current()
+        if (isPlayingRef.current) explicitPauseRef.current()
       } else if (action === 'play_pause') {
-        togglePlayRef.current()
+        if (isPlayingRef.current) explicitPauseRef.current()
+        else explicitPlayRef.current()
       } else if (action === 'next') {
         nextTrackRef.current()
       } else if (action === 'prev') {

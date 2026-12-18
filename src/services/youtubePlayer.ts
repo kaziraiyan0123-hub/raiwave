@@ -1,5 +1,6 @@
-// Official YouTube IFrame Player API Service (Compliant with Google Terms of Service)
-import { resolveYouTubeVideoId } from './youtubeResolver'
+// Official YouTube IFrame Player API Service
+// Hardened for continuous mobile WebView playback without 10-second stalls, focus fights, or spurious restarts.
+import { resolveYouTubeVideoId, type YouTubeLookupRequest } from './youtubeResolver'
 
 declare global {
   interface Window {
@@ -45,7 +46,7 @@ export interface YTPlayerInstance {
   getCurrentTime: () => number
   getDuration: () => number
   loadVideoById: (videoId: string, startSeconds?: number) => void
-  cueVideoById: (videoId: string) => void
+  cueVideoById: (videoId: string, startSeconds?: number) => void
   loadPlaylist: (options: { list?: string; listType?: string; index?: number; startSeconds?: number }) => void
   destroy: () => void
 }
@@ -57,14 +58,24 @@ class YouTubeService {
   private player: YTPlayerInstance | null = null
   private isApiLoaded = false
   private isReady = false
+  private currentVideoId: string | null = null
   private pendingVideoId: string | null = null
-  private pendingSearchQuery: string | null = null
+  private pendingStartSeconds = 0
   private pendingPlayOnReady = false
   private isExplicitlyPaused = true
   private isTransitioning = false
+  private lastKnownPositionSec = 0
+  private lastDurationSec = 0
+  private unintendedPauseTimer: number | null = null
+  private unintendedPauseRetries = 0
+  private playingStartedAt = 0
   private timeInterval: number | null = null
   private targetVolume = 85
   private boundTarget: string | HTMLElement = 'raiwave-youtube-player'
+
+  private onStateChangeCb: StateChangeCallback | null = null
+  private onTimeUpdateCb: TimeUpdateCallback | null = null
+  private onErrorCb: ((errCode: number) => void) | null = null
 
   private applyTargetVolume(p: YTPlayerInstance | null = this.player) {
     if (!p) return
@@ -81,9 +92,12 @@ class YouTubeService {
     }
   }
 
-  private onStateChangeCb: StateChangeCallback | null = null
-  private onTimeUpdateCb: TimeUpdateCallback | null = null
-  private onErrorCb: ((errCode: number) => void) | null = null
+  private clearPauseRecoveryTimer() {
+    if (this.unintendedPauseTimer !== null) {
+      window.clearTimeout(this.unintendedPauseTimer)
+      this.unintendedPauseTimer = null
+    }
+  }
 
   public init() {
     if (this.isApiLoaded || window.YT) {
@@ -116,7 +130,6 @@ class YouTubeService {
   private createPlayer(target = this.boundTarget) {
     if (this.player || !window.YT || !window.YT.Player) return
 
-    // If target is string, check DOM element presence
     if (typeof target === 'string' && !document.getElementById(target)) {
       return
     }
@@ -125,14 +138,15 @@ class YouTubeService {
       this.player = new window.YT.Player(target, {
         height: '100%',
         width: '100%',
-        videoId: this.pendingVideoId || '', // Do NOT load any seed video unprompted
+        videoId: this.pendingVideoId || '',
         playerVars: {
-          autoplay: 1, // Auto-play when video is loaded
+          autoplay: 1,
           enablejsapi: 1,
-          playsinline: 1, // Crucial for mobile: prevent fullscreen takeover
+          playsinline: 1,
           controls: 0,
           rel: 0,
           modestbranding: 1,
+          iv_load_policy: 3,
           origin: window.location.origin,
         },
         events: {
@@ -140,72 +154,92 @@ class YouTubeService {
             this.isReady = true
             this.startTimeTracker()
             this.applyTargetVolume(event.target)
-            if (this.pendingPlayOnReady && this.pendingVideoId) {
+            if (this.pendingVideoId) {
               const vid = this.pendingVideoId
+              const startSec = this.pendingStartSeconds || 0
+              const shouldAutoplay = this.pendingPlayOnReady
               this.pendingVideoId = null
+              this.pendingStartSeconds = 0
               this.pendingPlayOnReady = false
-              event.target.loadVideoById(vid)
-              try {
-                this.applyTargetVolume(event.target)
-                event.target.playVideo()
-              } catch {}
-            } else if (this.pendingPlayOnReady && this.pendingSearchQuery) {
-              const q = this.pendingSearchQuery
-              this.pendingSearchQuery = null
-              this.pendingPlayOnReady = false
-              this.loadSearchQuery(q).then((vid) => {
-                if (vid) {
-                  event.target.loadVideoById(vid)
-                  try {
-                    this.applyTargetVolume(event.target)
-                    event.target.playVideo()
-                  } catch {}
-                }
-              })
+              this.currentVideoId = vid
+              this.lastKnownPositionSec = startSec
+              if (shouldAutoplay) {
+                event.target.loadVideoById(vid, startSec)
+              } else {
+                event.target.cueVideoById(vid, startSec)
+              }
             }
           },
           onStateChange: (event) => {
             if (!window.YT) return
             const ps = window.YT.PlayerState
+
             if (event.data === ps.PLAYING) {
+              this.clearPauseRecoveryTimer()
               this.isExplicitlyPaused = false
               this.isTransitioning = false
+              if (this.playingStartedAt === 0) {
+                this.playingStartedAt = Date.now()
+              } else if (Date.now() - this.playingStartedAt > 4000) {
+                this.unintendedPauseRetries = 0
+              }
               this.applyTargetVolume()
               this.onStateChangeCb?.('playing')
             } else if (event.data === ps.PAUSED) {
-              if (this.isExplicitlyPaused) {
+              this.clearPauseRecoveryTimer()
+              if (this.isExplicitlyPaused || this.isTransitioning) {
                 this.onStateChangeCb?.('paused')
+                return
+              }
+
+              // Unexpected PAUSED while actively streaming on mobile (buffer hiccup or WebView transient pause).
+              // Recover smoothly once after a short debounce instead of oscillating isPlaying state!
+              if (this.unintendedPauseRetries < 3) {
+                this.unintendedPauseRetries += 1
+                this.unintendedPauseTimer = window.setTimeout(() => {
+                  this.unintendedPauseTimer = null
+                  if (!this.isExplicitlyPaused && !this.isTransitioning && this.player && this.isReady) {
+                    try {
+                      if (this.player.getPlayerState?.() === ps.PAUSED) {
+                        this.applyTargetVolume()
+                        this.player.playVideo()
+                      }
+                    } catch {}
+                  }
+                }, 260)
               } else {
-                // If paused unexpectedly, notify state and attempt resume
+                this.isExplicitlyPaused = true
                 this.onStateChangeCb?.('paused')
-                try {
-                  this.applyTargetVolume()
-                  this.player?.playVideo()
-                } catch {}
               }
             } else if (event.data === ps.CUED) {
-              if (!this.isExplicitlyPaused) {
+              if (!this.isExplicitlyPaused && !this.isTransitioning) {
+                // If YouTube re-cued mid-song, resume at lastKnownPositionSec rather than restarting at 0:00!
                 try {
                   this.applyTargetVolume()
+                  if (this.lastKnownPositionSec > 2) {
+                    this.player?.seekTo(this.lastKnownPositionSec, true)
+                  }
                   this.player?.playVideo()
                 } catch {}
               }
             } else if (event.data === ps.ENDED) {
-              // Ignore spurious ENDED events fired during track transitions or premature unloads
+              this.clearPauseRecoveryTimer()
               if (this.isTransitioning) {
                 return
               }
-              const cur = this.player?.getCurrentTime() || 0
-              const tot = this.player?.getDuration() || 0
+              const cur = this.player?.getCurrentTime() || this.lastKnownPositionSec || 0
+              const tot = this.player?.getDuration() || this.lastDurationSec || 0
               if (tot > 5 && cur < Math.max(5, tot - 5)) {
                 return
               }
               this.onStateChangeCb?.('ended')
             } else if (event.data === ps.BUFFERING) {
+              this.clearPauseRecoveryTimer()
               this.onStateChangeCb?.('buffering')
             }
           },
           onError: (event) => {
+            this.clearPauseRecoveryTimer()
             console.warn('YouTube Player error code:', event.data)
             this.onErrorCb?.(event.data)
           },
@@ -226,8 +260,10 @@ class YouTubeService {
         try {
           const current = this.player.getCurrentTime() || 0
           const total = this.player.getDuration() || 0
-          if (this.onTimeUpdateCb && total > 0) {
-            this.onTimeUpdateCb(current, total)
+          if (total > 0) {
+            this.lastKnownPositionSec = current
+            this.lastDurationSec = total
+            this.onTimeUpdateCb?.(current, total)
           }
         } catch {
           // ignore transient poll exceptions
@@ -246,43 +282,52 @@ class YouTubeService {
     if (callbacks.onError) this.onErrorCb = callbacks.onError
   }
 
-  public loadVideo(videoId: string, playImmediately = true) {
+  public loadVideo(videoId: string, playImmediately = true, startSeconds = 0) {
+    this.clearPauseRecoveryTimer()
     this.isExplicitlyPaused = !playImmediately
     this.isTransitioning = true
+    this.unintendedPauseRetries = 0
+    this.playingStartedAt = 0
+    this.lastKnownPositionSec = Math.max(0, startSeconds)
+    this.lastDurationSec = 0
+    this.currentVideoId = videoId
+
     if (this.player && this.isReady && typeof this.player.loadVideoById === 'function') {
       try {
         this.applyTargetVolume()
         if (playImmediately) {
-          this.player.loadVideoById(videoId)
-          try {
-            this.player.playVideo()
-          } catch {}
+          // loadVideoById auto-plays cleanly; do NOT double-call playVideo() to avoid 2x start race
+          this.player.loadVideoById(videoId, Math.max(0, startSeconds))
         } else {
-          this.player.cueVideoById(videoId)
+          this.player.cueVideoById(videoId, Math.max(0, startSeconds))
         }
       } catch (err) {
         console.warn('Failed to load video on YT player:', err)
       }
     } else {
       this.pendingVideoId = videoId
-      if (playImmediately) this.pendingPlayOnReady = true
+      this.pendingStartSeconds = Math.max(0, startSeconds)
+      this.pendingPlayOnReady = playImmediately
     }
   }
 
-  public async loadSearchQuery(query: string, excludeIds: string[] = []): Promise<string | null> {
-    if (!query || !query.trim()) return null
-    const resolvedId = await resolveYouTubeVideoId(query, excludeIds)
+  public async loadSearchQuery(
+    queryOrReq: string | YouTubeLookupRequest,
+    excludeIds: string[] = []
+  ): Promise<string | null> {
+    const resolvedId = await resolveYouTubeVideoId(queryOrReq, excludeIds)
     if (resolvedId) {
       return resolvedId
     }
 
-    // Never play ambiguous/random search playlists
-    console.warn('Could not resolve embeddable video ID for exact query:', query)
+    console.warn('Could not resolve embeddable video ID for query:', queryOrReq)
     return null
   }
 
   public play() {
+    this.clearPauseRecoveryTimer()
     this.isExplicitlyPaused = false
+    this.unintendedPauseRetries = 0
     if (this.player && this.isReady && typeof this.player.playVideo === 'function') {
       try {
         this.applyTargetVolume()
@@ -296,6 +341,7 @@ class YouTubeService {
   }
 
   public pause() {
+    this.clearPauseRecoveryTimer()
     this.isExplicitlyPaused = true
     this.pendingPlayOnReady = false
     if (this.player && this.isReady && typeof this.player.pauseVideo === 'function') {
@@ -308,13 +354,19 @@ class YouTubeService {
   }
 
   public seekTo(seconds: number) {
+    const safeSec = Math.max(0, seconds)
+    this.lastKnownPositionSec = safeSec
     if (this.player && this.isReady && typeof this.player.seekTo === 'function') {
       try {
-        this.player.seekTo(seconds, true)
+        this.player.seekTo(safeSec, true)
       } catch (err) {
         console.warn('Error seeking YT player:', err)
       }
     }
+  }
+
+  public getCurrentVideoId(): string | null {
+    return this.currentVideoId
   }
 
   public getTargetVolume(): number {

@@ -47,6 +47,12 @@ public class MediaNotificationService extends Service {
     private volatile Bitmap cachedArtwork = null;
     private volatile String lastCoverUrl = "";
     private volatile boolean isForegroundStarted = false;
+    private volatile long notificationSeq = 0L;
+    private volatile String currentTitle = "RAIWAVE Music";
+    private volatile String currentArtist = "Universal Stream";
+    private volatile String currentAlbum = "RAIWAVE Lossless";
+    private volatile boolean currentIsPlaying = false;
+    private volatile long currentDurationMs = 0L;
 
     @Override
     public void onCreate() {
@@ -215,6 +221,13 @@ public class MediaNotificationService extends Service {
             final long durationMs,
             final long positionMs
     ) {
+        final long seq = ++notificationSeq;
+        currentTitle = title;
+        currentArtist = artist;
+        currentAlbum = album;
+        currentIsPlaying = isPlaying;
+        currentDurationMs = durationMs;
+
         // Pending intent to return to main activity
         Intent openAppIntent = new Intent(this, MainActivity.class);
         openAppIntent.setFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
@@ -326,14 +339,25 @@ public class MediaNotificationService extends Service {
                     bitmap = BitmapFactory.decodeResource(getResources(), R.drawable.ic_launcher);
                 }
 
-                if (bitmap != null && requestedUrl.equals(lastCoverUrl)) {
+                if (bitmap != null && seq == notificationSeq && requestedUrl.equals(lastCoverUrl)) {
                     cachedArtwork = bitmap;
-                    builder.setLargeIcon(bitmap);
-                    metaBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, bitmap);
-                    metaBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_ART, bitmap);
-                    if (mediaSession != null) {
-                        mediaSession.setMetadata(metaBuilder.build());
+                    MediaMetadataCompat.Builder updatedMeta = new MediaMetadataCompat.Builder()
+                            .putString(MediaMetadataCompat.METADATA_KEY_TITLE, currentTitle)
+                            .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, currentArtist)
+                            .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, currentAlbum)
+                            .putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, bitmap)
+                            .putBitmap(MediaMetadataCompat.METADATA_KEY_ART, bitmap);
+                    if (currentDurationMs > 0) {
+                        updatedMeta.putLong(MediaMetadataCompat.METADATA_KEY_DURATION, currentDurationMs);
                     }
+                    if (mediaSession != null) {
+                        mediaSession.setMetadata(updatedMeta.build());
+                    }
+                    builder.setContentTitle(currentTitle)
+                            .setContentText(currentArtist)
+                            .setSubText(currentAlbum)
+                            .setOngoing(currentIsPlaying)
+                            .setLargeIcon(bitmap);
                     notificationManager.notify(NOTIFICATION_ID, builder.build());
                 }
             }).start();
