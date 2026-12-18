@@ -14,6 +14,7 @@ import { usePlayer } from '../context/PlayerContext'
 import { SAMPLE_PLAYLISTS } from '../data/musicData'
 import { CreatePlaylistModal } from './CreatePlaylistModal'
 import { RaiwaveLogo } from './RaiwaveLogo'
+import { ArtworkImage } from './ArtworkImage'
 
 export const Sidebar: React.FC = () => {
   const {
@@ -209,9 +210,13 @@ export const Sidebar: React.FC = () => {
                       : 'text-[#94A3B8] hover:text-white hover:bg-white/5'
                   }`}
                 >
-                  <img
+                  <ArtworkImage
                     src={pl.coverUrl}
+                    title={pl.tracks?.[0]?.title || pl.name}
+                    artist={pl.tracks?.[0]?.artist || pl.owner}
+                    album={pl.name}
                     alt={pl.name}
+                    size="thumb"
                     className="w-7 h-7 rounded-lg object-cover flex-shrink-0"
                   />
                   <div className="flex flex-col truncate">
