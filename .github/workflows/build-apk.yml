@@ -54,7 +54,7 @@ jobs:
 
       - name: Publish Single-File Windows Executable
         run: |
-          dotnet publish desktop/Raiwave.csproj -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -o build-desktop-out
+          dotnet publish desktop/Raiwave.csproj -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o build-desktop-out
           mkdir -Force build-output-exe
           Copy-Item build-desktop-out/Raiwave.exe build-output-exe/RAIWAVE.exe -Force
 
