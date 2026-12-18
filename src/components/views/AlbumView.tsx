@@ -13,6 +13,7 @@ import {
 } from 'lucide-react'
 import { usePlayer } from '../../context/PlayerContext'
 import { EqualizerBars } from '../EqualizerBars'
+import { ArtworkImage } from '../ArtworkImage'
 
 export const AlbumView: React.FC = () => {
   const {
@@ -108,11 +109,17 @@ export const AlbumView: React.FC = () => {
           <span>Back</span>
         </button>
 
-        <img
-          src={selectedAlbum.coverUrl}
-          alt={selectedAlbum.title}
-          className="w-40 h-40 sm:w-56 sm:h-56 rounded-2xl object-cover shadow-2xl flex-shrink-0 border border-white/10"
-        />
+        <div className="w-40 h-40 sm:w-56 sm:h-56 rounded-2xl overflow-hidden shadow-2xl flex-shrink-0 border border-white/10">
+          <ArtworkImage
+            src={selectedAlbum.coverUrl}
+            title={selectedAlbum.title}
+            artist={selectedAlbum.artist}
+            album={selectedAlbum.title}
+            alt={selectedAlbum.title}
+            size="hero"
+            className="w-full h-full object-cover"
+          />
+        </div>
 
         <div className="flex flex-col gap-2 min-w-0 w-full">
           <span className="text-xs uppercase font-extrabold tracking-wider text-[#A78BFA]">

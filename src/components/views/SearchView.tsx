@@ -21,7 +21,7 @@ import {
 } from '../../services/musicSearch'
 import { recommendationEngine } from '../../services/recommendationEngine'
 import { useNetworkStatus } from '../../hooks/useNetworkStatus'
-import { getOptimizedArtworkUrl } from '../../utils/networkImage'
+import { ArtworkImage } from '../ArtworkImage'
 import type { Track } from '../../types'
 import { EqualizerBars } from '../EqualizerBars'
 
@@ -360,10 +360,13 @@ export const SearchView: React.FC = () => {
                       {/* Left: Thumbnail & Song / Artist Info */}
                       <div className="flex items-center gap-3 min-w-0 flex-1 pr-2">
                         <div className="relative w-11 h-11 sm:w-12 sm:h-12 flex-shrink-0 rounded-lg overflow-hidden shadow border border-white/10">
-                          <img
-                            src={getOptimizedArtworkUrl(track.coverUrl, 'thumb')}
+                          <ArtworkImage
+                            src={track.coverUrl}
+                            title={track.title}
+                            artist={track.artist}
+                            album={track.album}
                             alt={track.title}
-                            loading="lazy"
+                            size="thumb"
                             className="w-full h-full object-cover"
                           />
                           {isTrackPlaying && (
@@ -531,11 +534,14 @@ export const SearchView: React.FC = () => {
                     className="bg-[#0F111A] hover:bg-[#161926] p-3.5 rounded-2xl cursor-pointer transition-all duration-200 group flex flex-col items-center border border-white/5 text-center shadow-lg hover:-translate-y-1"
                   >
                     {artist.avatarUrl ? (
-                      <img
+                      <ArtworkImage
                         src={artist.avatarUrl}
+                        title={artist.name}
+                        artist={artist.name}
                         alt={artist.name}
-                        loading="lazy"
+                        size="card"
                         className="w-20 h-20 rounded-full object-cover mb-2.5 shadow border border-[#8B5CF6]/25 group-hover:scale-105 transition-transform"
+                        fallbackClassName="w-20 h-20 rounded-full bg-[#8B5CF6]/20 border border-[#8B5CF6]/30 flex items-center justify-center text-white font-black text-2xl mb-2.5 shadow"
                       />
                     ) : (
                       <div className="w-20 h-20 rounded-full bg-[#8B5CF6]/20 border border-[#8B5CF6]/30 flex items-center justify-center text-white font-black text-2xl mb-2.5 shadow">
@@ -567,12 +573,17 @@ export const SearchView: React.FC = () => {
                     onClick={() => openAlbum(album)}
                     className="bg-[#0F111A] hover:bg-[#161926] p-3 rounded-2xl cursor-pointer transition-all duration-200 group flex flex-col border border-white/5 shadow-lg hover:-translate-y-1"
                   >
-                    <img
-                      src={album.coverUrl}
-                      alt={album.title}
-                      loading="lazy"
-                      className="w-full aspect-square rounded-xl object-cover mb-2 shadow group-hover:scale-105 transition-transform"
-                    />
+                    <div className="w-full aspect-square rounded-xl overflow-hidden mb-2 shadow border border-white/5">
+                      <ArtworkImage
+                        src={album.coverUrl}
+                        title={album.title}
+                        artist={album.artist}
+                        album={album.title}
+                        alt={album.title}
+                        size="card"
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                      />
+                    </div>
                     <h4 className="font-bold text-xs sm:text-sm text-white font-heading truncate group-hover:text-[#A78BFA] transition-colors">
                       {album.title}
                     </h4>

@@ -3,6 +3,7 @@ import { Play, Pause, SkipForward, Heart } from 'lucide-react'
 import { usePlayer } from '../../context/PlayerContext'
 import { useMobileKeyboardOpen } from '../../hooks/useMobileKeyboardOpen'
 import { EqualizerBars } from '../EqualizerBars'
+import { ArtworkImage } from '../ArtworkImage'
 
 export const MobileMiniPlayer: React.FC = () => {
   const {
@@ -50,9 +51,13 @@ export const MobileMiniPlayer: React.FC = () => {
         {/* Left: Track Artwork + Live Equalizer + Details */}
         <div className="flex items-center gap-3 min-w-0 z-10 flex-1">
           <div className="relative flex-shrink-0">
-            <img
+            <ArtworkImage
               src={currentTrack.coverUrl}
+              title={currentTrack.title}
+              artist={currentTrack.artist}
+              album={currentTrack.album}
               alt={currentTrack.title}
+              size="thumb"
               className="w-12 h-12 rounded-xl object-cover shadow-md border border-white/10"
             />
             {isPlaying && (

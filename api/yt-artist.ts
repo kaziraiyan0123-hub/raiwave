@@ -183,11 +183,12 @@ async function fetchItunesDiscography(
   albums: AlbumSummary[]
   eps: AlbumSummary[]
   singlesAlbums: AlbumSummary[]
+  trackArtworkMap: Map<string, { coverUrl: string; album?: string; releaseYear?: number }>
 }> {
   try {
     const searchUrl = `https://itunes.apple.com/search?term=${encodeURIComponent(artistName)}&entity=musicArtist&limit=6`
     const sRes = await fetch(searchUrl, { signal: AbortSignal.timeout(3500) })
-    if (!sRes.ok) return { albums: [], eps: [], singlesAlbums: [] }
+    if (!sRes.ok) return { albums: [], eps: [], singlesAlbums: [], trackArtworkMap: new Map() }
     const sJson = (await sRes.json()) as {
       results?: Array<{ artistId: number; artistName: string; primaryGenreName?: string }>
     }
@@ -204,12 +205,18 @@ async function fetchItunesDiscography(
       })
     }
     if (!matched) {
-      return { albums: [], eps: [], singlesAlbums: [] }
+      return { albums: [], eps: [], singlesAlbums: [], trackArtworkMap: new Map() }
     }
 
     const limit = lite ? 14 : 30
-    const lookupUrl = `https://itunes.apple.com/lookup?id=${matched.artistId}&entity=album&limit=${limit}`
-    const lRes = await fetch(lookupUrl, { signal: AbortSignal.timeout(4000) })
+    const [lRes, sTracksRes] = await Promise.all([
+      fetch(`https://itunes.apple.com/lookup?id=${matched.artistId}&entity=album&limit=${limit}`, {
+        signal: AbortSignal.timeout(4000),
+      }),
+      fetch(`https://itunes.apple.com/lookup?id=${matched.artistId}&entity=song&limit=${lite ? 15 : 35}`, {
+        signal: AbortSignal.timeout(4000),
+      }).catch(() => null),
+    ])
     if (!lRes.ok) {
       return {
         artistId: matched.artistId,
@@ -218,6 +225,7 @@ async function fetchItunesDiscography(
         albums: [],
         eps: [],
         singlesAlbums: [],
+        trackArtworkMap: new Map<string, { coverUrl: string; album?: string; releaseYear?: number }>(),
       }
     }
     const lJson = (await lRes.json()) as {
@@ -231,6 +239,29 @@ async function fetchItunesDiscography(
         trackCount?: number
         primaryGenreName?: string
       }>
+    }
+
+    const trackArtworkMap = new Map<string, { coverUrl: string; album?: string; releaseYear?: number }>()
+    if (sTracksRes && sTracksRes.ok) {
+      const sTracksJson = (await sTracksRes.json()) as {
+        results?: Array<{
+          wrapperType?: string
+          trackName?: string
+          collectionName?: string
+          artworkUrl100?: string
+          releaseDate?: string
+        }>
+      }
+      for (const item of sTracksJson.results || []) {
+        if (item.wrapperType !== 'track' || !item.trackName || !item.artworkUrl100) continue
+        const key = normText(item.trackName.replace(/\(.*?\)|\[.*?\]/g, ' '))
+        if (!key || trackArtworkMap.has(key)) continue
+        trackArtworkMap.set(key, {
+          coverUrl: item.artworkUrl100.replace('100x100bb', lite ? '300x300bb' : '600x600bb'),
+          album: item.collectionName,
+          releaseYear: item.releaseDate ? Number(item.releaseDate.slice(0, 4)) || undefined : undefined,
+        })
+      }
     }
 
     const albums: AlbumSummary[] = []
@@ -278,9 +309,10 @@ async function fetchItunesDiscography(
       albums,
       eps,
       singlesAlbums,
+      trackArtworkMap,
     }
   } catch {
-    return { albums: [], eps: [], singlesAlbums: [] }
+    return { albums: [], eps: [], singlesAlbums: [], trackArtworkMap: new Map() }
   }
 }
 
@@ -683,6 +715,34 @@ export default async function handler(req: any, res: any) {
     )
   ).slice(0, 4)
 
+  // Enrich each YouTube Music track with genuine individual iTunes album/single artwork when available
+  const albumCoverByNorm = new Map<string, string>()
+  for (const alb of [...itunes.albums, ...itunes.eps, ...itunes.singlesAlbums]) {
+    if (alb.title && alb.coverUrl) {
+      albumCoverByNorm.set(normText(alb.title), alb.coverUrl)
+    }
+  }
+
+  const enrichedTopTracks = ytm.topTracks.map((t) => {
+    const coreTitle = normText(t.title.replace(/\(.*?\)|\[.*?\]/g, ' ').split(/[|•]/)[0])
+    let hit = itunes.trackArtworkMap.get(coreTitle)
+    if (!hit) {
+      for (const [k, v] of itunes.trackArtworkMap.entries()) {
+        if (k.length >= 3 && (coreTitle.includes(k) || k.includes(coreTitle))) {
+          hit = v
+          break
+        }
+      }
+    }
+    const albumArt = hit?.coverUrl || albumCoverByNorm.get(normText(t.album)) || t.coverUrl
+    return {
+      ...t,
+      coverUrl: albumArt,
+      album: hit?.album || t.album,
+      releaseYear: hit?.releaseYear || t.releaseYear,
+    }
+  })
+
   const payload = {
     artist: {
       id: `artist-${normText(name).replace(/\s+/g, '-')}`,
@@ -696,7 +756,7 @@ export default async function handler(req: any, res: any) {
       genre: genres[0] || itunes.primaryGenre || 'Music',
       genres,
       isVerified: Boolean(itunes.artistId || ytm.avatarUrl || wiki?.bio),
-      topTracks: ytm.topTracks,
+      topTracks: enrichedTopTracks,
       albums: itunes.albums,
       eps: itunes.eps,
       singles: singlesTracks,

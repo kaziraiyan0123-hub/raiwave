@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { Music2, AlignLeft, Sparkles, RefreshCw, Search, Check, X } from 'lucide-react'
 import { usePlayer } from '../../context/PlayerContext'
 import type { LyricsSearchCandidate } from '../../services/lyricsService'
+import { ArtworkImage } from '../ArtworkImage'
 
 function formatDurationBadge(seconds: number): string {
   if (!seconds || !Number.isFinite(seconds)) return '--:--'
@@ -110,9 +111,13 @@ export const LyricsView: React.FC = () => {
         {/* Track info banner */}
         <div className="flex flex-wrap items-center justify-between gap-4 mb-6 pb-6 border-b border-white/10">
           <div className="flex items-center gap-4 min-w-0">
-            <img
+            <ArtworkImage
               src={currentTrack.coverUrl}
+              title={currentTrack.title}
+              artist={currentTrack.artist}
+              album={currentTrack.album}
               alt={currentTrack.title}
+              size="thumb"
               className="w-16 h-16 rounded-xl object-cover shadow-2xl border border-white/10 shrink-0"
             />
             <div className="min-w-0">

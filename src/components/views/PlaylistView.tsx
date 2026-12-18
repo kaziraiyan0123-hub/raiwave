@@ -20,6 +20,7 @@ import {
 } from 'lucide-react'
 import { usePlayer } from '../../context/PlayerContext'
 import { EqualizerBars } from '../EqualizerBars'
+import { ArtworkImage } from '../ArtworkImage'
 
 export const PlaylistView: React.FC = () => {
   const {
@@ -402,11 +403,17 @@ export const PlaylistView: React.FC = () => {
                         </div>
                       </div>
 
-                      <img
-                        src={track.coverUrl}
-                        alt={track.title}
-                        className="w-10 h-10 rounded-lg object-cover flex-shrink-0"
-                      />
+                      <div className="w-10 h-10 rounded-lg overflow-hidden flex-shrink-0 border border-white/5">
+                        <ArtworkImage
+                          src={track.coverUrl}
+                          title={track.title}
+                          artist={track.artist}
+                          album={track.album}
+                          alt={track.title}
+                          size="thumb"
+                          className="w-full h-full object-cover"
+                        />
+                      </div>
                       <div className="min-w-0 flex-1">
                         <p className={`text-sm font-semibold truncate ${isThisTrackSelected ? 'text-[#A78BFA]' : 'text-white'}`}>
                           {track.title}
@@ -523,7 +530,17 @@ export const PlaylistView: React.FC = () => {
                   className="flex items-center justify-between gap-3 p-2.5 rounded-xl bg-[#0F111A] hover:bg-[#161926] border border-white/5 cursor-pointer transition-colors"
                 >
                   <div className="flex items-center gap-3 min-w-0 flex-1">
-                    <img src={rec.coverUrl} alt={rec.title} className="w-10 h-10 rounded-lg object-cover shrink-0" />
+                    <div className="w-10 h-10 rounded-lg overflow-hidden shrink-0 border border-white/5">
+                      <ArtworkImage
+                        src={rec.coverUrl}
+                        title={rec.title}
+                        artist={rec.artist}
+                        album={rec.album}
+                        alt={rec.title}
+                        size="thumb"
+                        className="w-full h-full object-cover"
+                      />
+                    </div>
                     <div className="min-w-0">
                       <p className="text-xs sm:text-sm font-bold text-white truncate">{rec.title}</p>
                       <p className="text-[11px] text-[#94A3B8] truncate">{rec.artist}</p>

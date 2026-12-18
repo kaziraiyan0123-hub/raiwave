@@ -36,60 +36,56 @@ export const CURATED_ARTISTS: Artist[] = [
         color: '#8b5cf6',
       },
       {
-        id: 'yt-tlt-aaoge-tum-kabhi',
+        id: 'tlt-aaoge-tum-kabhi',
         title: 'Aaoge Tum Kabhi',
         artist: 'The Local Train',
         artistId: 'artist-the-local-train',
         album: 'Aalas Ka Pedh',
         albumId: 'album-aalas-ka-pedh',
         duration: 314,
-        coverUrl: 'https://img.youtube.com/vi/x_eK_g11UeU/hqdefault.jpg',
-        youtubeId: 'x_eK_g11UeU',
+        coverUrl: '',
         source: 'youtube',
         genre: 'Indie Rock',
         releaseYear: 2015,
         color: '#6366f1',
       },
       {
-        id: 'yt-tlt-aaftaab',
+        id: 'tlt-aaftaab',
         title: 'Aaftaab',
         artist: 'The Local Train',
         artistId: 'artist-the-local-train',
         album: 'Vaaqif',
         albumId: 'album-vaaqif',
         duration: 238,
-        coverUrl: 'https://img.youtube.com/vi/8ofvI9s9z20/hqdefault.jpg',
-        youtubeId: '8ofvI9s9z20',
+        coverUrl: '',
         source: 'youtube',
         genre: 'Indie Rock',
         releaseYear: 2018,
         color: '#f59e0b',
       },
       {
-        id: 'yt-tlt-dil-mere',
+        id: 'tlt-dil-mere',
         title: 'Dil Mere',
         artist: 'The Local Train',
         artistId: 'artist-the-local-train',
         album: 'Aalas Ka Pedh',
         albumId: 'album-aalas-ka-pedh',
         duration: 213,
-        coverUrl: 'https://img.youtube.com/vi/qLCLvzTFx6A/hqdefault.jpg',
-        youtubeId: 'qLCLvzTFx6A',
+        coverUrl: '',
         source: 'youtube',
         genre: 'Indie Rock',
         releaseYear: 2015,
         color: '#10b981',
       },
       {
-        id: 'yt-tlt-vaaqif',
+        id: 'tlt-vaaqif',
         title: 'Vaaqif',
         artist: 'The Local Train',
         artistId: 'artist-the-local-train',
         album: 'Vaaqif',
         albumId: 'album-vaaqif',
         duration: 310,
-        coverUrl: 'https://img.youtube.com/vi/O0b_rP9kYFc/hqdefault.jpg',
-        youtubeId: 'O0b_rP9kYFc',
+        coverUrl: '',
         source: 'youtube',
         genre: 'Indie Rock',
         releaseYear: 2018,
@@ -118,25 +114,23 @@ export const CURATED_ARTISTS: Artist[] = [
             releaseYear: 2015,
           },
           {
-            id: 'yt-tlt-aaoge-tum-kabhi',
+            id: 'tlt-aaoge-tum-kabhi',
             title: 'Aaoge Tum Kabhi',
             artist: 'The Local Train',
             album: 'Aalas Ka Pedh',
             duration: 314,
-            coverUrl: 'https://img.youtube.com/vi/x_eK_g11UeU/hqdefault.jpg',
-            youtubeId: 'x_eK_g11UeU',
+            coverUrl: '',
             source: 'youtube',
             genre: 'Indie Rock',
             releaseYear: 2015,
           },
           {
-            id: 'yt-tlt-dil-mere',
+            id: 'tlt-dil-mere',
             title: 'Dil Mere',
             artist: 'The Local Train',
             album: 'Aalas Ka Pedh',
             duration: 213,
-            coverUrl: 'https://img.youtube.com/vi/qLCLvzTFx6A/hqdefault.jpg',
-            youtubeId: 'qLCLvzTFx6A',
+            coverUrl: '',
             source: 'youtube',
             genre: 'Indie Rock',
             releaseYear: 2015,
@@ -147,30 +141,28 @@ export const CURATED_ARTISTS: Artist[] = [
         id: 'album-vaaqif',
         title: 'Vaaqif',
         artist: 'The Local Train',
-        coverUrl: 'https://img.youtube.com/vi/8ofvI9s9z20/hqdefault.jpg',
+        coverUrl: '',
         year: 2018,
         color: '#f59e0b',
         tracks: [
           {
-            id: 'yt-tlt-aaftaab',
+            id: 'tlt-aaftaab',
             title: 'Aaftaab',
             artist: 'The Local Train',
             album: 'Vaaqif',
             duration: 238,
-            coverUrl: 'https://img.youtube.com/vi/8ofvI9s9z20/hqdefault.jpg',
-            youtubeId: '8ofvI9s9z20',
+            coverUrl: '',
             source: 'youtube',
             genre: 'Indie Rock',
             releaseYear: 2018,
           },
           {
-            id: 'yt-tlt-vaaqif',
+            id: 'tlt-vaaqif',
             title: 'Vaaqif',
             artist: 'The Local Train',
             album: 'Vaaqif',
             duration: 310,
-            coverUrl: 'https://img.youtube.com/vi/O0b_rP9kYFc/hqdefault.jpg',
-            youtubeId: 'O0b_rP9kYFc',
+            coverUrl: '',
             source: 'youtube',
             genre: 'Indie Rock',
             releaseYear: 2018,
@@ -180,13 +172,12 @@ export const CURATED_ARTISTS: Artist[] = [
     ],
     singles: [
       {
-        id: 'yt-tlt-single-khudi',
+        id: 'tlt-single-khudi',
         title: 'Khudi',
         artist: 'The Local Train',
         album: 'Khudi - Single',
         duration: 298,
-        coverUrl: 'https://img.youtube.com/vi/qLCLvzTFx6A/hqdefault.jpg',
-        youtubeId: 'qLCLvzTFx6A',
+        coverUrl: '',
         source: 'youtube',
         genre: 'Indie Rock',
         releaseYear: 2017,
@@ -338,8 +329,8 @@ export const CURATED_ARTISTS: Artist[] = [
   },
 ]
 
-const ARTIST_CACHE_KEY = 'raiwave_artist_cache_v1'
-const ALBUM_CACHE_KEY = 'raiwave_album_cache_v1'
+const ARTIST_CACHE_KEY = 'raiwave_artist_cache_v2'
+const ALBUM_CACHE_KEY = 'raiwave_album_cache_v2'
 const CACHE_TTL_MS = 1000 * 60 * 60 * 12 // 12 hours
 
 // Combined catalog pool of known artists
@@ -500,24 +491,26 @@ export const artistService = {
       }
     }
 
-    // Blend curated top tracks if remote lacks verified streams, keeping real remote metadata primary
-    const mergedTracks: Track[] = [...localTracks]
+    // Blend live remote top tracks first (verified real YouTube Music + iTunes art) before curated entries
+    const mergedTracks: Track[] = []
     const appendUnique = (list?: Track[]) => {
       for (const track of list || []) {
         const normT = `${track.title.toLowerCase().trim()}|${track.artist.toLowerCase().trim()}`
-        if (
-          !mergedTracks.some(
-            (t) =>
-              t.id === track.id ||
-              `${t.title.toLowerCase().trim()}|${t.artist.toLowerCase().trim()}` === normT
-          )
-        ) {
+        const existingIdx = mergedTracks.findIndex(
+          (t) =>
+            t.id === track.id ||
+            `${t.title.toLowerCase().trim()}|${t.artist.toLowerCase().trim()}` === normT
+        )
+        if (existingIdx < 0) {
           mergedTracks.push(track)
+        } else if (!mergedTracks[existingIdx].coverUrl && track.coverUrl) {
+          mergedTracks[existingIdx] = { ...mergedTracks[existingIdx], coverUrl: track.coverUrl }
         }
       }
     }
     appendUnique(remoteArtist?.topTracks)
     appendUnique(searchTracks)
+    appendUnique(localTracks)
 
     const fallbackArt = mergedTracks[0]?.coverUrl || curatedFallback?.avatarUrl || ''
     const resolvedName = remoteArtist?.name || curatedFallback?.name || rawInput

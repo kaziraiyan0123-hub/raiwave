@@ -120,6 +120,7 @@ function youtubeResolverPlugin(): Plugin {
       mountServerlessHandler('/api/yt-resolve', '/api/yt-resolve.ts')
       mountServerlessHandler('/api/yt-search', '/api/yt-search.ts')
       mountServerlessHandler('/api/yt-artist', '/api/yt-artist.ts')
+      mountServerlessHandler('/api/open-tracks', '/api/open-tracks.ts')
     },
   }
 }

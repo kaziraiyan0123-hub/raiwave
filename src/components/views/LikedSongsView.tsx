@@ -2,6 +2,7 @@ import React from 'react'
 import { Play, Pause, Heart, Clock, Music, ChevronLeft } from 'lucide-react'
 import { usePlayer } from '../../context/PlayerContext'
 import { EqualizerBars } from '../EqualizerBars'
+import { ArtworkImage } from '../ArtworkImage'
 
 export const LikedSongsView: React.FC = () => {
   const {
@@ -146,9 +147,13 @@ export const LikedSongsView: React.FC = () => {
                       </button>
                     </div>
 
-                    <img
+                    <ArtworkImage
                       src={track.coverUrl}
+                      title={track.title}
+                      artist={track.artist}
+                      album={track.album}
                       alt={track.title}
+                      size="thumb"
                       className="w-10 h-10 rounded-xl object-cover flex-shrink-0 shadow border border-white/5"
                     />
                     <div className="min-w-0 flex-1">

@@ -21,6 +21,7 @@ import {
 } from 'lucide-react'
 import { usePlayer } from '../../context/PlayerContext'
 import { SoundControlsModal } from '../SoundControlsModal'
+import { ArtworkImage } from '../ArtworkImage'
 
 export const MobileFullPlayer: React.FC = () => {
   const {
@@ -180,9 +181,13 @@ export const MobileFullPlayer: React.FC = () => {
                       : '0 20px 50px -10px rgba(0,0,0,0.85)',
                   }}
                 >
-                  <img
+                  <ArtworkImage
                     src={currentTrack.coverUrl}
+                    title={currentTrack.title}
+                    artist={currentTrack.artist}
+                    album={currentTrack.album}
                     alt={currentTrack.title}
+                    size="hero"
                     className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
                   />
                   <div className="absolute inset-0 ring-1 ring-inset ring-white/10 rounded-[28px] sm:rounded-[32px] pointer-events-none" />

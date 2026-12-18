@@ -11,12 +11,28 @@ import {
   Play,
   Sparkles,
   Heart,
+  ArrowDownToLine,
+  CheckCircle2,
+  Pause,
 } from 'lucide-react'
 import { usePlayer } from '../../context/PlayerContext'
 import { GENRE_CATEGORIES, SAMPLE_TRACKS } from '../../data/musicData'
+import { ArtworkImage } from '../ArtworkImage'
 
 export const ExploreView: React.FC = () => {
-  const { playTrack, setSearchQuery, navigateTo, playMoodStation, realtimeTopTracks } = usePlayer()
+  const {
+    playTrack,
+    setSearchQuery,
+    navigateTo,
+    playMoodStation,
+    realtimeTopTracks,
+    openDownloadableTracks,
+    downloadStates,
+    isOffline,
+    saveOffline,
+    pauseDownload,
+    resumeDownload,
+  } = usePlayer()
 
   const trendingList = realtimeTopTracks.length > 0 ? realtimeTopTracks.slice(0, 8) : SAMPLE_TRACKS.slice(0, 6)
 
@@ -216,7 +232,15 @@ export const ExploreView: React.FC = () => {
               onClick={() => playTrack(track, trendingList)}
               className="flex items-center gap-3 p-3 rounded-xl bg-[#0F111A] hover:bg-[#161926] border border-white/5 cursor-pointer transition-all group"
             >
-              <img src={track.coverUrl} alt={track.title} className="w-12 h-12 rounded-xl object-cover shadow" />
+              <ArtworkImage
+                src={track.coverUrl}
+                title={track.title}
+                artist={track.artist}
+                album={track.album}
+                alt={track.title}
+                size="thumb"
+                className="w-12 h-12 rounded-xl object-cover shadow shrink-0"
+              />
               <div className="flex flex-col min-w-0 flex-1">
                 <span className="text-xs sm:text-sm font-semibold text-white font-heading truncate group-hover:text-[#A78BFA] transition-colors">
                   {track.title}
@@ -230,6 +254,96 @@ export const ExploreView: React.FC = () => {
           ))}
         </div>
       </section>
+
+      {/* Free Download & Offline-Ready Releases */}
+      {openDownloadableTracks.length > 0 && (
+        <section className="space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-base sm:text-lg font-bold text-white font-display flex items-center gap-2">
+              <ArrowDownToLine className="w-5 h-5 text-[#06B6D4]" />
+              <span>Free Offline-Ready Releases</span>
+            </h2>
+            <button
+              type="button"
+              onClick={() => navigateTo('library')}
+              className="text-xs font-semibold text-[#A78BFA] hover:underline cursor-pointer"
+            >
+              Download Manager &rarr;
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {openDownloadableTracks.slice(0, 6).map((track) => {
+              const downloaded = isOffline(track.id)
+              const st = downloadStates[track.id]
+              const busy = st?.status === 'downloading' || st?.status === 'verifying'
+              const paused = st?.status === 'paused'
+
+              return (
+                <div
+                  key={track.id}
+                  onClick={() => playTrack(track, openDownloadableTracks)}
+                  className="flex items-center gap-3 p-3 rounded-xl bg-[#0F111A] hover:bg-[#161926] border border-white/5 cursor-pointer transition-all group"
+                >
+                  <ArtworkImage
+                    src={track.coverUrl}
+                    title={track.title}
+                    artist={track.artist}
+                    album={track.album}
+                    alt={track.title}
+                    size="thumb"
+                    className="w-12 h-12 rounded-xl object-cover shadow shrink-0"
+                  />
+                  <div className="flex flex-col min-w-0 flex-1">
+                    <span className="text-xs sm:text-sm font-semibold text-white font-heading truncate group-hover:text-[#A78BFA] transition-colors">
+                      {track.title}
+                    </span>
+                    <span className="text-[11px] text-[#94A3B8] truncate">{track.artist}</span>
+                  </div>
+                  {downloaded ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                  ) : busy ? (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        pauseDownload(track.id)
+                      }}
+                      className="flex items-center gap-1 px-2 py-1 rounded-full bg-purple-600/25 text-purple-200 text-[10px] font-bold shrink-0 cursor-pointer"
+                    >
+                      <Pause className="w-3 h-3" />
+                      <span>{st?.progress || 0}%</span>
+                    </button>
+                  ) : paused ? (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        resumeDownload(track)
+                      }}
+                      className="px-2 py-1 rounded-full bg-amber-500/20 text-amber-200 text-[10px] font-bold shrink-0 cursor-pointer"
+                    >
+                      Resume
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        saveOffline(track)
+                      }}
+                      title="Download for offline playback"
+                      className="p-2 rounded-xl bg-white/5 hover:bg-purple-600 text-white/75 hover:text-white transition-colors shrink-0 cursor-pointer"
+                    >
+                      <ArrowDownToLine className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        </section>
+      )}
     </div>
   )
 }

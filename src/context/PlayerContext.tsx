@@ -12,6 +12,7 @@ import {
   type LyricsSearchCandidate,
 } from '../services/lyricsService'
 import { offlineService, type TrackDownloadState } from '../services/offlineService'
+import { openMusicService } from '../services/openMusicService'
 import { smartQueueService } from '../services/smartQueueService'
 import { listeningStatsService } from '../services/listeningStatsService'
 import {
@@ -26,6 +27,12 @@ import {
 } from '../services/visualizerAudioService'
 import { artistService, extractPrimaryArtistName } from '../services/artistService'
 import { recommendationEngine } from '../services/recommendationEngine'
+import {
+  artworkService,
+  isInvalidOrPlaceholderArtworkUrl,
+  isYouTubeTombstoneImage,
+  markArtworkUrlBroken,
+} from '../services/artworkService'
 import type { LyricLine } from '../types'
 
 interface PlayerContextType {
@@ -185,10 +192,17 @@ interface PlayerContextType {
   offlineTrackIds: string[]
   downloadStates: Record<string, TrackDownloadState>
   saveOffline: (track: Track) => Promise<boolean>
+  pauseDownload: (trackId: string) => void
+  resumeDownload: (track: Track) => Promise<boolean>
+  retryDownload: (track: Track) => Promise<boolean>
   cancelDownload: (trackId: string) => void
+  clearDownloadJobs: () => void
   removeOffline: (trackId: string) => Promise<boolean>
   isOffline: (trackId: string) => boolean
   isTrackDownloadable: (track: Track) => { downloadable: boolean; reason?: string }
+  openDownloadableTracks: Track[]
+  isLoadingOpenTracks: boolean
+  refreshOpenTracks: (query?: string) => Promise<void>
 
   // Smart Queue & Autoplay
   isSmartQueueEnabled: boolean
@@ -389,9 +403,25 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [downloadStates, setDownloadStates] = useState<Record<string, TrackDownloadState>>(() =>
     offlineService.getAllDownloadStates()
   )
+  const [openDownloadableTracks, setOpenDownloadableTracks] = useState<Track[]>([])
+  const [isLoadingOpenTracks, setIsLoadingOpenTracks] = useState<boolean>(false)
+
+  const refreshOpenTracks = async (query = '') => {
+    setIsLoadingOpenTracks(true)
+    try {
+      const tracks = await openMusicService.fetchDownloadableTracks(query, 14, Boolean(query))
+      setOpenDownloadableTracks(tracks)
+    } finally {
+      setIsLoadingOpenTracks(false)
+    }
+  }
 
   useEffect(() => {
     const unsub = offlineService.subscribe((trackId, state) => {
+      if (trackId === '__cleared__') {
+        setDownloadStates(offlineService.getAllDownloadStates())
+        return
+      }
       setDownloadStates((prev) => ({ ...prev, [trackId]: state }))
       if (state.status === 'downloaded' || state.status === 'idle') {
         setOfflineTrackIds(offlineService.getOfflineTrackIds())
@@ -401,6 +431,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setOfflineTrackIds(validIds)
       setDownloadStates(offlineService.getAllDownloadStates())
     })
+    void refreshOpenTracks()
     return unsub
   }, [])
 
@@ -417,12 +448,35 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       showToast(`Saved "${track.title}" offline & verified`)
       return true
     }
+    if (result.paused) {
+      showToast(`Paused download for "${track.title}"`)
+      return false
+    }
     if (result.cancelled) {
       showToast(`Cancelled download for "${track.title}"`)
       return false
     }
     showToast(`Could not download "${track.title}": ${result.error || 'Failed'}`)
     return false
+  }
+
+  const pauseDownload = (trackId: string) => {
+    offlineService.pauseDownload(trackId)
+    showToast('Pausing download...')
+  }
+
+  const resumeDownload = async (track: Track): Promise<boolean> => {
+    return saveOffline(track)
+  }
+
+  const retryDownload = async (track: Track): Promise<boolean> => {
+    return saveOffline(track)
+  }
+
+  const clearDownloadJobs = () => {
+    offlineService.clearDownloadJobs()
+    setDownloadStates(offlineService.getAllDownloadStates())
+    showToast('Cleared inactive download history')
   }
 
   const cancelDownload = (trackId: string) => {
@@ -1191,7 +1245,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   }, [])
 
-  // Update MediaSession metadata whenever track or cover updates (with verified artwork fallback)
+  // Update MediaSession metadata whenever track or cover updates (with verified artwork & tombstone fallback)
   useEffect(() => {
     if (!('mediaSession' in navigator) || !currentTrack) return
     let cancelled = false
@@ -1215,15 +1269,46 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       typeof window !== 'undefined' ? `${window.location.origin}/icon-512.png` : '/icon-512.png'
     const cover = currentTrack.coverUrl?.trim()
 
-    if (!cover) {
+    const enrichTrackCover = async () => {
       applyMetadata(fallbackUrl, 'image/png')
-      return
+      const betterUrl = await artworkService.resolveTrackArtwork({
+        title: currentTrack.title,
+        artist: currentTrack.artist,
+        album: currentTrack.album,
+        currentCoverUrl: cover,
+        size: 'card',
+      })
+      if (cancelled || !betterUrl) return
+      applyMetadata(betterUrl)
+      setCurrentTrack((prev) =>
+        prev && prev.id === currentTrack.id && prev.coverUrl !== betterUrl
+          ? { ...prev, coverUrl: betterUrl }
+          : prev
+      )
     }
 
-    // Apply track cover immediately, then verify loadability and fallback if image fails
+    if (!cover || isInvalidOrPlaceholderArtworkUrl(cover)) {
+      void enrichTrackCover()
+      return () => {
+        cancelled = true
+      }
+    }
+
+    // Apply track cover immediately, then verify loadability & tombstone dimensions
     applyMetadata(cover)
     const tester = new Image()
-    tester.onerror = () => applyMetadata(fallbackUrl, 'image/png')
+    tester.onload = () => {
+      if (cancelled) return
+      if (isYouTubeTombstoneImage(tester, cover)) {
+        markArtworkUrlBroken(cover)
+        void enrichTrackCover()
+      }
+    }
+    tester.onerror = () => {
+      if (cancelled) return
+      markArtworkUrlBroken(cover)
+      void enrichTrackCover()
+    }
     tester.src = cover
 
     return () => {
@@ -1231,13 +1316,17 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   }, [currentTrack?.id, currentTrack?.title, currentTrack?.artist, currentTrack?.coverUrl])
 
-  // Update MediaSession playback state & Android Bridge on play/pause transition
+  // Update MediaSession playback state & Android Bridge on play/pause or verified cover transition
   useEffect(() => {
     if ('mediaSession' in navigator) {
       navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused'
     }
 
     if (currentTrack) {
+      const safeCover =
+        currentTrack.coverUrl && !isInvalidOrPlaceholderArtworkUrl(currentTrack.coverUrl)
+          ? currentTrack.coverUrl
+          : ''
       try {
         const androidBridge = (window as any).AndroidMedia
         if (androidBridge) {
@@ -1246,7 +1335,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               currentTrack.title,
               currentTrack.artist,
               currentTrack.album || 'RAIWAVE Lossless Stream',
-              currentTrack.coverUrl,
+              safeCover,
               isPlaying,
               Math.round(duration || 0),
               Math.round(currentTime || 0)
@@ -1255,14 +1344,14 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             androidBridge.updateMedia(
               currentTrack.title,
               currentTrack.artist,
-              currentTrack.coverUrl,
+              safeCover,
               isPlaying
             )
           }
         }
       } catch {}
     }
-  }, [isPlaying, currentTrack?.id])
+  }, [isPlaying, currentTrack?.id, currentTrack?.coverUrl])
 
   // Update position state smoothly when duration or currentTime change significantly
   useEffect(() => {
@@ -1917,6 +2006,10 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       return
     }
 
+    if (currentTrackRef.current) {
+      recommendationEngine.recordCompletePlay(currentTrackRef.current)
+    }
+
     if (repeatModeRef.current === 'one') {
       seek(0)
       if (currentEngineRef.current === 'audio' && audioRef.current) {
@@ -2432,10 +2525,17 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         offlineTrackIds,
         downloadStates,
         saveOffline,
+        pauseDownload,
+        resumeDownload,
+        retryDownload,
         cancelDownload,
+        clearDownloadJobs,
         removeOffline,
         isOffline,
         isTrackDownloadable,
+        openDownloadableTracks,
+        isLoadingOpenTracks,
+        refreshOpenTracks,
         isSmartQueueEnabled,
         toggleSmartQueue,
         smartSuggestions,

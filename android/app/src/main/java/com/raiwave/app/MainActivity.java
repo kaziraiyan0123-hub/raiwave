@@ -70,6 +70,7 @@ public class MainActivity extends AppCompatActivity {
     private ValueCallback<Uri[]> filePathCallback;
     private ActivityResultLauncher<Intent> fileChooserLauncher;
     private final ConcurrentHashMap<String, AtomicBoolean> activeDownloadCancels = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Boolean> pausedDownloadIds = new ConcurrentHashMap<>();
 
     private String sanitizeId(String trackId) {
         if (trackId == null) return "unknown";
@@ -612,6 +613,7 @@ public class MainActivity extends AppCompatActivity {
             }
 
             final String safeId = sanitizeId(trackId);
+            pausedDownloadIds.remove(safeId);
             final AtomicBoolean cancelled = new AtomicBoolean(false);
             AtomicBoolean prevCancel = activeDownloadCancels.put(safeId, cancelled);
             if (prevCancel != null) {
@@ -704,14 +706,19 @@ public class MainActivity extends AppCompatActivity {
                             + JSONObject.quote(trackId) + ", true, '', " + finalFile.length() + ", "
                             + JSONObject.quote(localUrl) + ")");
                 } catch (InterruptedException cancelEx) {
-                    if (tmpFile.exists()) tmpFile.delete();
+                    boolean isPaused = Boolean.TRUE.equals(pausedDownloadIds.remove(safeId));
+                    if (!isPaused && tmpFile.exists()) {
+                        tmpFile.delete();
+                    }
+                    long partialBytes = tmpFile.exists() ? tmpFile.length() : 0;
                     emitDownloadJsEvent("window.__raiwaveNativeDownloadComplete && window.__raiwaveNativeDownloadComplete("
-                            + JSONObject.quote(trackId) + ", false, 'cancelled', 0, '')");
+                            + JSONObject.quote(trackId) + ", false, '" + (isPaused ? "paused" : "cancelled") + "', "
+                            + partialBytes + ", '')");
                 } catch (Exception e) {
                     emitDownloadJsEvent("window.__raiwaveNativeDownloadComplete && window.__raiwaveNativeDownloadComplete("
                             + JSONObject.quote(trackId) + ", false, "
                             + JSONObject.quote(e.getMessage() != null ? e.getMessage() : "Download failed")
-                            + ", 0, '')");
+                            + ", " + (tmpFile.exists() ? tmpFile.length() : 0) + ", '')");
                 } finally {
                     if (conn != null) conn.disconnect();
                     activeDownloadCancels.remove(safeId, cancelled);
@@ -720,8 +727,9 @@ public class MainActivity extends AppCompatActivity {
         }
 
         @JavascriptInterface
-        public boolean cancelOfflineAudio(String trackId) {
+        public boolean pauseOfflineAudio(String trackId) {
             String safeId = sanitizeId(trackId);
+            pausedDownloadIds.put(safeId, Boolean.TRUE);
             AtomicBoolean flag = activeDownloadCancels.get(safeId);
             if (flag != null) {
                 flag.set(true);
@@ -731,8 +739,23 @@ public class MainActivity extends AppCompatActivity {
         }
 
         @JavascriptInterface
+        public boolean cancelOfflineAudio(String trackId) {
+            String safeId = sanitizeId(trackId);
+            pausedDownloadIds.remove(safeId);
+            AtomicBoolean flag = activeDownloadCancels.get(safeId);
+            if (flag != null) {
+                flag.set(true);
+                return true;
+            }
+            File tmpFile = new File(getOfflineDir(), safeId + ".tmp");
+            if (tmpFile.exists()) tmpFile.delete();
+            return false;
+        }
+
+        @JavascriptInterface
         public boolean deleteOfflineAudio(String trackId) {
             String safeId = sanitizeId(trackId);
+            pausedDownloadIds.remove(safeId);
             File tmpFile = new File(getOfflineDir(), safeId + ".tmp");
             if (tmpFile.exists()) tmpFile.delete();
             File f = getOfflineAudioFile(trackId);

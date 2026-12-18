@@ -1,6 +1,7 @@
 import type { Playlist, Track } from '../types'
 import { SAMPLE_TRACKS } from '../data/musicData'
-import { CURATED_ARTISTS } from './artistService'
+import { artistService, CURATED_ARTISTS } from './artistService'
+import { searchGlobalMusic } from './musicSearch'
 
 export type DiscoveryPreference = 'familiar' | 'balanced' | 'discover'
 
@@ -9,12 +10,15 @@ export interface TasteProfile {
   artistWeights: Record<string, number>
   skipCounts: Record<string, number>
   playCounts: Record<string, number>
+  completedPlays: Record<string, number>
   searchKeywords: string[]
   discoveryPreference: DiscoveryPreference
   lastUpdated: number
 }
 
 const TASTE_KEY = 'raiwave_taste_profile_v1'
+const HYDRATED_POOL_KEY = 'raiwave_rec_pool_v1'
+const HYDRATED_TTL_MS = 1000 * 60 * 30 // 30 minutes
 export const TASTE_UPDATED_EVENT = 'raiwave-taste-updated'
 
 function defaultTasteProfile(): TasteProfile {
@@ -23,6 +27,7 @@ function defaultTasteProfile(): TasteProfile {
     artistWeights: {},
     skipCounts: {},
     playCounts: {},
+    completedPlays: {},
     searchKeywords: [],
     discoveryPreference: 'balanced',
     lastUpdated: Date.now(),
@@ -88,6 +93,7 @@ class RecommendationEngine {
           artistWeights: parsed.artistWeights || {},
           skipCounts: parsed.skipCounts || {},
           playCounts: parsed.playCounts || {},
+          completedPlays: parsed.completedPlays || {},
           searchKeywords: parsed.searchKeywords || [],
         }
       }
@@ -113,9 +119,147 @@ class RecommendationEngine {
     return this.profile
   }
 
+  public getDiscoveryPreference(): DiscoveryPreference {
+    return this.profile.discoveryPreference
+  }
+
   public setDiscoveryPreference(pref: DiscoveryPreference) {
     this.profile.discoveryPreference = pref
     this.saveProfile()
+  }
+
+  public getTopAffinityArtists(limit = 3): string[] {
+    return Object.entries(this.profile.artistWeights)
+      .filter(([, w]) => w >= 1.5)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, limit)
+      .map(([name]) => name)
+  }
+
+  public recordCompletePlay(track: Track) {
+    if (!track) return
+    const g = track.genre || 'Music'
+    const a = track.artist || 'Artist'
+    this.profile.genreWeights[g] = Math.min(25, (this.profile.genreWeights[g] || 0) + 1.5)
+    this.profile.artistWeights[a] = Math.min(25, (this.profile.artistWeights[a] || 0) + 2)
+    this.profile.completedPlays[track.id] = (this.profile.completedPlays[track.id] || 0) + 1
+    delete this.profile.skipCounts[track.id]
+    this.saveProfile()
+  }
+
+  public getCachedHydratedPool(): Track[] {
+    try {
+      const raw = localStorage.getItem(HYDRATED_POOL_KEY)
+      if (!raw) return []
+      const parsed = JSON.parse(raw) as { tracks?: Track[]; updatedAt?: number }
+      if (!Array.isArray(parsed.tracks)) return []
+      return parsed.tracks
+    } catch {
+      return []
+    }
+  }
+
+  public async hydratePersonalizedPool(
+    history: Track[],
+    likedTracks: Track[],
+    playlists: Playlist[] = [],
+    followedArtists: string[] = []
+  ): Promise<Track[]> {
+    const seedArtists = Array.from(
+      new Set(
+        [
+          ...this.getTopAffinityArtists(3),
+          ...likedTracks.map((t) => t.artist),
+          ...history.map((t) => t.artist),
+          ...playlists.flatMap((p) => (p.tracks || []).map((t) => t.artist)),
+          ...followedArtists,
+        ]
+          .map((a) => (a || '').trim())
+          .filter((a) => a.length > 1 && a.toLowerCase() !== 'unknown artist')
+      )
+    ).slice(0, 3)
+
+    const topGenres = Object.entries(this.profile.genreWeights)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 2)
+      .map(([g]) => g)
+      .filter((g) => g.toLowerCase() !== 'music' && g.toLowerCase() !== 'streaming')
+
+    const signature = `${seedArtists.join('|')}::${topGenres.join('|')}`
+    try {
+      const raw = localStorage.getItem(HYDRATED_POOL_KEY)
+      if (raw) {
+        const parsed = JSON.parse(raw) as { signature?: string; updatedAt?: number; tracks?: Track[] }
+        if (
+          parsed.signature === signature &&
+          parsed.updatedAt &&
+          Date.now() - parsed.updatedAt < HYDRATED_TTL_MS &&
+          Array.isArray(parsed.tracks) &&
+          parsed.tracks.length > 0
+        ) {
+          return parsed.tracks
+        }
+      }
+    } catch {}
+
+    if (seedArtists.length === 0 && topGenres.length === 0) {
+      return this.getCachedHydratedPool()
+    }
+
+    const collected: Track[] = []
+    try {
+      const tasks: Promise<void>[] = []
+
+      // Pull full discography & related artists for the top 2 user affinity artists
+      for (const artistName of seedArtists.slice(0, 2)) {
+        tasks.push(
+          artistService
+            .getArtistProfile(artistName)
+            .then((profile) => {
+              if (profile.topTracks?.length) {
+                collected.push(...profile.topTracks.slice(0, 8))
+              }
+              if (profile.relatedArtists?.length) {
+                // Grab a top search track for the first related artist for organic similarity discovery
+                const rel = profile.relatedArtists[0]?.name
+                if (rel) {
+                  return searchGlobalMusic(`${rel} official audio`).then((relTracks) => {
+                    collected.push(...relTracks.slice(0, 4))
+                  })
+                }
+              }
+            })
+            .catch(() => {})
+        )
+      }
+
+      // Query top preferred genre or latest search keyword for adjacent recommendations
+      const discoveryQuery = topGenres[0]
+        ? `${topGenres[0]} indie alternative hits`
+        : this.profile.searchKeywords[0] || ''
+      if (discoveryQuery) {
+        tasks.push(
+          searchGlobalMusic(discoveryQuery)
+            .then((tracks) => {
+              collected.push(...tracks.slice(0, 8))
+            })
+            .catch(() => {})
+        )
+      }
+
+      await Promise.allSettled(tasks)
+    } catch {}
+
+    const deduped = deduplicateTracks(collected)
+    if (deduped.length > 0) {
+      try {
+        localStorage.setItem(
+          HYDRATED_POOL_KEY,
+          JSON.stringify({ signature, updatedAt: Date.now(), tracks: deduped })
+        )
+      } catch {}
+    }
+    return deduped.length > 0 ? deduped : this.getCachedHydratedPool()
   }
 
   public recordPlay(track: Track) {
@@ -191,10 +335,11 @@ class RecommendationEngine {
     const gWeight = this.profile.genreWeights[g] || 0
     const aWeight = this.profile.artistWeights[a] || 0
     const plays = this.profile.playCounts[track.id] || 0
+    const completed = this.profile.completedPlays[track.id] || 0
     const skips = this.profile.skipCounts[track.id] || 0
     const isLiked = likedIds.has(track.id)
 
-    let score = gWeight * 2.1 + aWeight * 2.8
+    let score = gWeight * 2.1 + aWeight * 2.8 + completed * 2.2
 
     if (playlistArtistHits.has(a.toLowerCase())) score += 5
     if (playlistGenreHits.has(g.toLowerCase())) score += 3.5
@@ -273,7 +418,25 @@ class RecommendationEngine {
       playlists.some((p) => (p.tracks?.length || 0) > 0) ||
       this.profile.searchKeywords.length > 0
 
-    const topRecommended = scoredPool.map((x) => x.track).slice(0, 10)
+    const limitPerArtist = (tracks: Track[], maxPerArtist: number, take: number): Track[] => {
+      const counts = new Map<string, number>()
+      const out: Track[] = []
+      for (const t of tracks) {
+        const key = (t.artist || '').toLowerCase().trim()
+        const c = counts.get(key) || 0
+        if (c >= maxPerArtist) continue
+        counts.set(key, c + 1)
+        out.push(t)
+        if (out.length >= take) break
+      }
+      return out
+    }
+
+    const topRecommended = limitPerArtist(
+      scoredPool.map((x) => x.track),
+      pref === 'familiar' ? 3 : 2,
+      10
+    )
     const modeLabel =
       pref === 'familiar'
         ? 'Your Familiar Favorites'
@@ -297,16 +460,59 @@ class RecommendationEngine {
         id: 'recommended-for-you',
         title: modeLabel,
         subtitle: modeSubtitle,
-        reasonBadge: hasPersonalData ? 'Personalized' : 'Curated',
+        reasonBadge: hasPersonalData ? 'Made For You' : 'Curated',
         tracks: topRecommended,
       })
     }
 
+    // 2. Most Played (Genuine repeated plays only — never fabricated)
+    const mostPlayedTracks = eligiblePool
+      .filter((t) => (this.profile.playCounts[t.id] || 0) + (this.profile.completedPlays[t.id] || 0) >= 2)
+      .sort(
+        (a, b) =>
+          (this.profile.playCounts[b.id] || 0) +
+          (this.profile.completedPlays[b.id] || 0) * 2 -
+          ((this.profile.playCounts[a.id] || 0) + (this.profile.completedPlays[a.id] || 0) * 2)
+      )
+      .slice(0, 8)
+
+    if (mostPlayedTracks.length >= 2) {
+      sections.push({
+        id: 'your-most-played',
+        title: 'Your Most Played',
+        subtitle: 'Tracks you naturally replay most across sessions',
+        reasonBadge: 'Heavy Rotation',
+        tracks: mostPlayedTracks,
+      })
+    }
+
+    // 3. Dedicated Top-Affinity Artist Showcase ("Because You Love [Artist]")
+    const topArtist = this.getTopAffinityArtists(1)[0]
+    if (topArtist) {
+      const topArtistLower = topArtist.toLowerCase()
+      const artistAffinityPicks = scoredPool
+        .map((x) => x.track)
+        .filter((t) => t.artist.toLowerCase() === topArtistLower)
+        .slice(0, 8)
+
+      if (artistAffinityPicks.length >= 2) {
+        const artistWeight = Math.round(this.profile.artistWeights[topArtist] || 0)
+        sections.push({
+          id: 'because-you-love-artist',
+          title: `Because You Love ${topArtist}`,
+          subtitle: `Selected from your listening affinity (${artistWeight > 0 ? 'top artist match' : 'saved interest'})`,
+          reasonBadge: 'Top Artist',
+          tracks: artistAffinityPicks,
+        })
+      }
+    }
+
+    // 4. Similar Songs ("Because You Listened To [Latest Song]")
     const anchor = history[0] || likedTracks[0]
     if (anchor) {
       const targetGenre = (anchor.genre || '').toLowerCase()
       const anchorKey = normalizeTrackIdentity(anchor)
-      const similarTracks = scoredPool
+      const similarRaw = scoredPool
         .map((x) => x.track)
         .filter((t) => {
           if (normalizeTrackIdentity(t) === anchorKey) return false
@@ -315,13 +521,13 @@ class RecommendationEngine {
             t.artist.toLowerCase() === anchor.artist.toLowerCase()
           )
         })
-        .slice(0, 8)
+      const similarTracks = limitPerArtist(similarRaw, 2, 8)
 
       if (similarTracks.length >= 2) {
         sections.push({
           id: 'because-you-listened',
-          title: `Because You Listened To ${anchor.artist}`,
-          subtitle: `Tracks sharing sonic energy with ${anchor.title}`,
+          title: `Similar To "${anchor.title}"`,
+          subtitle: `Because you listened to ${anchor.artist} (${anchor.genre || 'Music'})`,
           reasonBadge: 'Similarity Match',
           tracks: similarTracks,
         })
@@ -330,35 +536,62 @@ class RecommendationEngine {
 
     const topRecIds = new Set(topRecommended.map((t) => t.id))
 
-    const bengaliPicks = scoredPool
-      .map((x) => x.track)
-      .filter((t) => isBengaliTrack(t))
-      .slice(0, 8)
+    // 5. Hidden Gems (Unheard / low-play tracks aligned with preferred genres)
+    if (hasPersonalData && pref !== 'familiar') {
+      const gems = limitPerArtist(
+        scoredPool
+          .map((x) => x.track)
+          .filter(
+            (t) =>
+              (this.profile.playCounts[t.id] || 0) === 0 &&
+              !likedIds.has(t.id) &&
+              !topRecIds.has(t.id)
+          ),
+        2,
+        8
+      )
+      if (gems.length >= 3) {
+        sections.push({
+          id: 'hidden-gems-for-you',
+          title: 'Hidden Gems For You',
+          subtitle: 'Fresh releases and related cuts you have not played yet',
+          reasonBadge: 'Discovery',
+          tracks: gems,
+        })
+      }
+    }
+
+    const bengaliPicks = limitPerArtist(
+      scoredPool.map((x) => x.track).filter((t) => isBengaliTrack(t)),
+      3,
+      8
+    )
 
     if (bengaliPicks.length >= 2) {
       sections.push({
         id: 'bangla-waves',
-        title: 'Bangla Waves & Subcontinental Mix',
+        title: 'Bengali Music For You',
         subtitle: 'Bengali indie, acoustic, band, and modern hits tuned to your library',
         reasonBadge: 'Bangla Selection',
         tracks: bengaliPicks,
       })
     }
 
-    const globalEnglishPicks = scoredPool
-      .map((x) => x.track)
-      .filter((t) => !isBengaliTrack(t) && !topRecIds.has(t.id))
-      .slice(0, 8)
+    const globalEnglishPicks = limitPerArtist(
+      scoredPool.map((x) => x.track).filter((t) => !isBengaliTrack(t) && !topRecIds.has(t.id)),
+      2,
+      8
+    )
 
     if (globalEnglishPicks.length >= 3) {
       sections.push({
         id: 'daily-discover-mix',
-        title: pref === 'familiar' ? 'More From Your Vault' : 'Daily Global & Indie Mix',
+        title: pref === 'familiar' ? 'More From Your Vault' : 'English & Global Daily Mix',
         subtitle:
           pref === 'familiar'
             ? 'Familiar tracks from artists across your saved collection'
-            : 'English, Indie & global cuts selected outside your recent queue',
-        reasonBadge: pref === 'familiar' ? 'Vault Replay' : 'Daily Discovery',
+            : 'English, Indie & global cuts selected with artist variety',
+        reasonBadge: pref === 'familiar' ? 'Vault Replay' : 'Daily Mix',
         tracks: globalEnglishPicks,
       })
     }

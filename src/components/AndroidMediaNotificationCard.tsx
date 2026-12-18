@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState } from 'react'
 import {
   Play,
   Pause,
@@ -19,6 +19,7 @@ import {
 import { usePlayer } from '../context/PlayerContext'
 import { RaiwaveIcon } from './RaiwaveLogo'
 import { SoundControlsModal } from './SoundControlsModal'
+import { ArtworkImage } from './ArtworkImage'
 
 export const AndroidMediaNotificationCard: React.FC = () => {
   const {
@@ -54,11 +55,6 @@ export const AndroidMediaNotificationCard: React.FC = () => {
   } = usePlayer()
 
   const [isSoundModalOpen, setIsSoundModalOpen] = useState<boolean>(false)
-  const [coverError, setCoverError] = useState<boolean>(false)
-
-  useEffect(() => {
-    setCoverError(false)
-  }, [currentTrack?.id, currentTrack?.coverUrl])
 
   if (!currentTrack || !isNotificationOpen) return null
 
@@ -113,19 +109,16 @@ export const AndroidMediaNotificationCard: React.FC = () => {
               className="relative w-14 h-14 sm:w-16 sm:h-16 flex-shrink-0 rounded-[18px] sm:rounded-[20px] overflow-hidden shadow-lg border border-white/10 group cursor-pointer bg-[#141A23] flex items-center justify-center"
               title="Click to expand player"
             >
-              {!coverError && currentTrack.coverUrl ? (
-                <img
-                  src={currentTrack.coverUrl}
-                  alt={currentTrack.title}
-                  key={currentTrack.id}
-                  onError={() => setCoverError(true)}
-                  className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
-                />
-              ) : (
-                <div className="w-full h-full flex items-center justify-center">
-                  <RaiwaveIcon size={34} />
-                </div>
-              )}
+              <ArtworkImage
+                src={currentTrack.coverUrl}
+                title={currentTrack.title}
+                artist={currentTrack.artist}
+                album={currentTrack.album}
+                alt={currentTrack.title}
+                size="thumb"
+                className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+                fallbackClassName="w-full h-full flex items-center justify-center bg-[#141A23]"
+              />
             </div>
 
             {/* Center: Music / Device Indicator + Song Title + Artist */}
@@ -219,19 +212,16 @@ export const AndroidMediaNotificationCard: React.FC = () => {
             <div className="flex items-start gap-3.5 sm:gap-4">
               {/* Album Artwork: Rounded Square */}
               <div className="relative w-24 h-24 sm:w-28 sm:h-28 flex-shrink-0 rounded-[20px] sm:rounded-[22px] overflow-hidden shadow-2xl border border-white/10 group bg-[#141A23] flex items-center justify-center">
-                {!coverError && currentTrack.coverUrl ? (
-                  <img
-                    src={currentTrack.coverUrl}
-                    alt={currentTrack.title}
-                    key={currentTrack.id}
-                    onError={() => setCoverError(true)}
-                    className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
-                  />
-                ) : (
-                  <div className="w-full h-full flex items-center justify-center">
-                    <RaiwaveIcon size={50} />
-                  </div>
-                )}
+                <ArtworkImage
+                  src={currentTrack.coverUrl}
+                  title={currentTrack.title}
+                  artist={currentTrack.artist}
+                  album={currentTrack.album}
+                  alt={currentTrack.title}
+                  size="card"
+                  className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+                  fallbackClassName="w-full h-full flex items-center justify-center bg-[#141A23]"
+                />
               </div>
 
               {/* Right Column: Device header + Title + Artist + Timeline Slider */}

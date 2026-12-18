@@ -24,6 +24,7 @@ import {
 import { usePlayer } from '../context/PlayerContext'
 import { EqualizerBars } from './EqualizerBars'
 import { SoundControlsModal } from './SoundControlsModal'
+import { ArtworkImage } from './ArtworkImage'
 
 export const PlayerBar: React.FC = () => {
   const {
@@ -119,17 +120,25 @@ export const PlayerBar: React.FC = () => {
           onClick={() => navigateTo('lyrics')}
           className="relative group cursor-pointer flex-shrink-0"
         >
-          <img
-            src={currentTrack.coverUrl}
-            alt={currentTrack.title}
-            className="w-14 h-14 rounded-xl object-cover transition-all duration-500 group-hover:scale-105 border border-white/10"
+          <div
+            className="w-14 h-14 rounded-xl overflow-hidden transition-all duration-500 group-hover:scale-105 border border-white/10"
             style={{
               boxShadow: isPlaying
                 ? `0 4px 24px ${dynamicTheme.accentGlow}`
                 : '0 4px 12px rgba(0,0,0,0.5)',
               transition: 'box-shadow 800ms ease',
             }}
-          />
+          >
+            <ArtworkImage
+              src={currentTrack.coverUrl}
+              title={currentTrack.title}
+              artist={currentTrack.artist}
+              album={currentTrack.album}
+              alt={currentTrack.title}
+              size="thumb"
+              className="w-full h-full object-cover"
+            />
+          </div>
           <div className="absolute inset-0 bg-black/40 rounded-xl opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
             <Mic2 className="w-4 h-4 text-white" />
           </div>

@@ -3,7 +3,7 @@ export interface LyricLine {
   text: string
 }
 
-export type AudioSourceType = 'local' | 'youtube' | 'spotify'
+export type AudioSourceType = 'local' | 'youtube' | 'spotify' | 'open'
 
 export interface Track {
   id: string
@@ -25,6 +25,7 @@ export interface Track {
   color?: string // Dominant theme hex for dynamic gradients (e.g. #3b82f6)
   explicit?: boolean
   isOfflineAvailable?: boolean
+  license?: string
 }
 
 export interface Album {

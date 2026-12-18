@@ -65,6 +65,7 @@ public partial class Form1 : Form
     private WebView2? _webView;
     private static readonly HttpClient _httpClient = new HttpClient();
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _activeDownloads = new();
+    private readonly ConcurrentDictionary<string, bool> _pausedDownloads = new();
     private string _offlineDir = "";
     private DateTime _lastOtaCheckUtc = DateTime.MinValue;
 
@@ -240,14 +241,30 @@ public partial class Form1 : Form
                     {
                         _ = DownloadDesktopAudioAsync(trackId, audioUrl);
                     }
+                    else if (action == "pauseOfflineAudio")
+                    {
+                        var safeId = SanitizeId(trackId);
+                        _pausedDownloads[safeId] = true;
+                        if (_activeDownloads.TryGetValue(safeId, out var cts)) cts.Cancel();
+                    }
                     else if (action == "cancelOfflineAudio")
                     {
                         var safeId = SanitizeId(trackId);
-                        if (_activeDownloads.TryRemove(safeId, out var cts)) cts.Cancel();
+                        _pausedDownloads.TryRemove(safeId, out _);
+                        if (_activeDownloads.TryRemove(safeId, out var cts))
+                        {
+                            cts.Cancel();
+                        }
+                        else
+                        {
+                            var tmpPath = Path.Combine(_offlineDir, safeId + ".tmp");
+                            try { if (File.Exists(tmpPath)) File.Delete(tmpPath); } catch { }
+                        }
                     }
                     else if (action == "deleteOfflineAudio")
                     {
                         var safeId = SanitizeId(trackId);
+                        _pausedDownloads.TryRemove(safeId, out _);
                         var path = Path.Combine(_offlineDir, safeId + ".audio");
                         var tmpPath = Path.Combine(_offlineDir, safeId + ".tmp");
                         try { if (File.Exists(tmpPath)) File.Delete(tmpPath); } catch { }
@@ -353,6 +370,7 @@ public partial class Form1 : Form
         }
 
         if (_activeDownloads.TryRemove(safeId, out var oldCts)) oldCts.Cancel();
+        _pausedDownloads.TryRemove(safeId, out _);
         var cts = new CancellationTokenSource();
         _activeDownloads[safeId] = cts;
 
@@ -421,12 +439,18 @@ public partial class Form1 : Form
         }
         catch (OperationCanceledException)
         {
-            try { if (File.Exists(tmpPath)) File.Delete(tmpPath); } catch { }
-            await EmitJsAsync($"window.__raiwaveNativeDownloadComplete && window.__raiwaveNativeDownloadComplete({JsonSerializer.Serialize(trackId)}, false, 'cancelled', 0, '')");
+            bool isPaused = _pausedDownloads.TryRemove(safeId, out _);
+            if (!isPaused)
+            {
+                try { if (File.Exists(tmpPath)) File.Delete(tmpPath); } catch { }
+            }
+            long partialLen = File.Exists(tmpPath) ? new FileInfo(tmpPath).Length : 0;
+            await EmitJsAsync($"window.__raiwaveNativeDownloadComplete && window.__raiwaveNativeDownloadComplete({JsonSerializer.Serialize(trackId)}, false, '{(isPaused ? "paused" : "cancelled")}', {partialLen}, '')");
         }
         catch (Exception ex)
         {
-            await EmitJsAsync($"window.__raiwaveNativeDownloadComplete && window.__raiwaveNativeDownloadComplete({JsonSerializer.Serialize(trackId)}, false, {JsonSerializer.Serialize(ex.Message)}, 0, '')");
+            long partialLen = File.Exists(tmpPath) ? new FileInfo(tmpPath).Length : 0;
+            await EmitJsAsync($"window.__raiwaveNativeDownloadComplete && window.__raiwaveNativeDownloadComplete({JsonSerializer.Serialize(trackId)}, false, {JsonSerializer.Serialize(ex.Message)}, {partialLen}, '')");
         }
         finally
         {
@@ -438,6 +462,7 @@ public partial class Form1 : Form
     {
         foreach (var entry in _activeDownloads)
         {
+            _pausedDownloads[entry.Key] = true;
             try { entry.Value.Cancel(); } catch { }
         }
         _activeDownloads.Clear();

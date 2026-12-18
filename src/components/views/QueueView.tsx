@@ -13,7 +13,7 @@ import {
 } from 'lucide-react'
 import { usePlayer } from '../../context/PlayerContext'
 import { EqualizerBars } from '../EqualizerBars'
-import { getOptimizedArtworkUrl } from '../../utils/networkImage'
+import { ArtworkImage } from '../ArtworkImage'
 
 export const QueueView: React.FC = () => {
   const {
@@ -158,9 +158,13 @@ export const QueueView: React.FC = () => {
                 className="relative w-14 h-14 sm:w-16 sm:h-16 rounded-xl overflow-hidden flex-shrink-0 shadow-md cursor-pointer group/art"
                 title={isPlaying ? 'Pause' : 'Play'}
               >
-                <img
-                  src={getOptimizedArtworkUrl(currentTrack.coverUrl, 'thumb')}
+                <ArtworkImage
+                  src={currentTrack.coverUrl}
+                  title={currentTrack.title}
+                  artist={currentTrack.artist}
+                  album={currentTrack.album}
                   alt={currentTrack.title}
+                  size="thumb"
                   className="w-full h-full object-cover transition-transform duration-500 group-hover/art:scale-110"
                 />
                 <div className="absolute inset-0 bg-black/40 flex items-center justify-center text-white opacity-0 group-hover/art:opacity-100 transition-opacity">
@@ -267,10 +271,13 @@ export const QueueView: React.FC = () => {
                     </span>
 
                     <div className="relative w-10 h-10 sm:w-11 sm:h-11 rounded-xl overflow-hidden flex-shrink-0 shadow-md group/art">
-                      <img
-                        src={getOptimizedArtworkUrl(track.coverUrl, 'thumb')}
+                      <ArtworkImage
+                        src={track.coverUrl}
+                        title={track.title}
+                        artist={track.artist}
+                        album={track.album}
                         alt={track.title}
-                        loading="lazy"
+                        size="thumb"
                         className="w-full h-full object-cover transition-transform duration-300 group-hover/art:scale-105"
                       />
                       <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center text-white transition-opacity">
@@ -362,9 +369,13 @@ export const QueueView: React.FC = () => {
                   onClick={() => addToQueue(sugTrack)}
                   className="flex items-center gap-3 min-w-0 flex-1 cursor-pointer"
                 >
-                  <img
-                    src={getOptimizedArtworkUrl(sugTrack.coverUrl, 'thumb')}
+                  <ArtworkImage
+                    src={sugTrack.coverUrl}
+                    title={sugTrack.title}
+                    artist={sugTrack.artist}
+                    album={sugTrack.album}
                     alt={sugTrack.title}
+                    size="thumb"
                     className="w-10 h-10 rounded-xl object-cover flex-shrink-0"
                   />
                   <div className="min-w-0 flex-1">

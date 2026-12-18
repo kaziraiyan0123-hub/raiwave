@@ -18,7 +18,7 @@ interface PersistedCacheEntry {
 }
 
 const memorySearchCache = new Map<string, MemoryCacheEntry>()
-const PERSISTED_SEARCH_CACHE_KEY = 'raiwave_search_cache_v1'
+const PERSISTED_SEARCH_CACHE_KEY = 'raiwave_search_cache_v2'
 const SEARCH_CACHE_TTL_MS = 1000 * 60 * 60 * 6 // 6 hours
 
 /**
@@ -288,7 +288,26 @@ export async function searchGlobalMusic(query: string, signal?: AbortSignal): Pr
 
           const cover = item.artworkUrl100
             ? item.artworkUrl100.replace('100x100bb', net.isLowDataMode ? '200x200bb' : '600x600bb')
-            : 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=400&auto=format&fit=crop&q=75'
+            : ''
+
+          const cleanItunesTitle = item.trackName.replace(/\(.*?\)|\[.*?\]/g, ' ').trim().toLowerCase()
+          // Cross-enrich matching YouTube results in combinedResults with verified Apple Music album artwork
+          for (let i = 0; i < combinedResults.length; i++) {
+            const existing = combinedResults[i]
+            const exTitle = existing.title.replace(/\(.*?\)|\[.*?\]/g, ' ').split(/[|•]/)[0].trim().toLowerCase()
+            if (
+              cover &&
+              exTitle &&
+              (exTitle === cleanItunesTitle || exTitle.includes(cleanItunesTitle) || cleanItunesTitle.includes(exTitle))
+            ) {
+              combinedResults[i] = {
+                ...existing,
+                coverUrl: cover,
+                album: existing.album === 'Single' && item.collectionName ? item.collectionName : existing.album,
+                genre: existing.genre === 'Music' && item.primaryGenreName ? item.primaryGenreName : existing.genre,
+              }
+            }
+          }
 
           pushUnique({
             id: `itunes-${item.trackId}`,

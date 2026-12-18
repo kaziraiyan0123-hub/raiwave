@@ -4,11 +4,13 @@ const DB_NAME = 'raiwave_offline_db'
 const STORE_NAME = 'offline_tracks'
 const DB_VERSION = 2
 const STORAGE_KEY_IDS = 'raiwave_offline_ids'
+const STORAGE_KEY_JOBS = 'raiwave_download_jobs_v1'
 const MIN_VALID_AUDIO_BYTES = 1024
 
 export type DownloadStatus =
   | 'idle'
   | 'downloading'
+  | 'paused'
   | 'verifying'
   | 'downloaded'
   | 'failed'
@@ -21,8 +23,23 @@ export interface TrackDownloadState {
   downloadedBytes?: number
   totalBytes?: number
   sizeBytes?: number
+  speedBytesPerSec?: number
   error?: string
   localUrl?: string
+  trackTitle?: string
+  trackArtist?: string
+  trackCoverUrl?: string
+  updatedAt?: number
+}
+
+export interface PersistedDownloadJob {
+  track: Track
+  status: 'paused' | 'failed' | 'cancelled'
+  progress: number
+  downloadedBytes?: number
+  totalBytes?: number
+  error?: string
+  updatedAt: number
 }
 
 export interface OfflineTrackRecord {
@@ -48,6 +65,7 @@ export interface OfflineVaultItem {
 
 export interface DownloadResult {
   success: boolean
+  paused?: boolean
   cancelled?: boolean
   unsupported?: boolean
   sizeBytes?: number
@@ -60,6 +78,7 @@ type ProgressListener = (trackId: string, state: TrackDownloadState) => void
 interface NativeBridgeWindow extends Window {
   AndroidMedia?: {
     downloadOfflineAudio?: (trackId: string, audioUrl: string) => void
+    pauseOfflineAudio?: (trackId: string) => boolean
     cancelOfflineAudio?: (trackId: string) => boolean
     deleteOfflineAudio?: (trackId: string) => boolean
     getOfflineAudioInfo?: (trackId: string) => string
@@ -268,6 +287,9 @@ function checkDesktopNativeFile(trackId: string): Promise<{ exists: boolean; siz
 
 const activeDownloads = new Map<string, Promise<DownloadResult>>()
 const webAbortControllers = new Map<string, AbortController>()
+const webPausedIds = new Set<string>()
+const jobTrackRegistry = new Map<string, Track>()
+const speedTrackers = new Map<string, { lastBytes: number; lastAt: number; bps: number }>()
 const nativeResolvers = new Map<
   string,
   (result: { success: boolean; error: string; sizeBytes: number; localUrl: string }) => void
@@ -279,11 +301,88 @@ const desktopCheckWaiters = new Map<
 const downloadStates = new Map<string, TrackDownloadState>()
 const listeners = new Set<ProgressListener>()
 
-function notifyState(trackId: string, state: TrackDownloadState): void {
-  downloadStates.set(trackId, state)
+function computeSpeed(trackId: string, bytes: number): number | undefined {
+  const now = Date.now()
+  const prev = speedTrackers.get(trackId)
+  if (!prev) {
+    speedTrackers.set(trackId, { lastBytes: bytes, lastAt: now, bps: 0 })
+    return undefined
+  }
+  const dt = (now - prev.lastAt) / 1000
+  if (dt < 0.35) return prev.bps > 0 ? prev.bps : undefined
+  const delta = Math.max(0, bytes - prev.lastBytes)
+  const rawBps = dt > 0 ? delta / dt : 0
+  const smoothed = prev.bps > 0 ? Math.round(prev.bps * 0.55 + rawBps * 0.45) : Math.round(rawBps)
+  speedTrackers.set(trackId, { lastBytes: bytes, lastAt: now, bps: smoothed })
+  return smoothed > 0 ? smoothed : undefined
+}
+
+function loadPersistedJobs(): Record<string, PersistedDownloadJob> {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_JOBS)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw) as Record<string, PersistedDownloadJob>
+    return parsed && typeof parsed === 'object' ? parsed : {}
+  } catch {
+    return {}
+  }
+}
+
+function savePersistedJobs(jobs: Record<string, PersistedDownloadJob>): void {
+  try {
+    localStorage.setItem(STORAGE_KEY_JOBS, JSON.stringify(jobs))
+  } catch {}
+}
+
+function upsertPersistedJob(track: Track, state: TrackDownloadState): void {
+  if (!track?.id) return
+  jobTrackRegistry.set(track.id, track)
+  const jobs = loadPersistedJobs()
+  if (state.status === 'downloaded' || state.status === 'idle' || state.status === 'unsupported') {
+    if (jobs[track.id]) {
+      delete jobs[track.id]
+      savePersistedJobs(jobs)
+    }
+    return
+  }
+  const persistStatus: 'paused' | 'failed' | 'cancelled' =
+    state.status === 'failed'
+      ? 'failed'
+      : state.status === 'cancelled'
+      ? 'cancelled'
+      : 'paused'
+  jobs[track.id] = {
+    track,
+    status: persistStatus,
+    progress: state.progress,
+    downloadedBytes: state.downloadedBytes,
+    totalBytes: state.totalBytes,
+    error: state.error,
+    updatedAt: Date.now(),
+  }
+  savePersistedJobs(jobs)
+}
+
+function notifyState(trackId: string, state: TrackDownloadState, track?: Track): void {
+  const knownTrack = track || jobTrackRegistry.get(trackId)
+  if (knownTrack) {
+    jobTrackRegistry.set(trackId, knownTrack)
+  }
+  const prev = downloadStates.get(trackId)
+  const merged: TrackDownloadState = {
+    ...state,
+    trackTitle: state.trackTitle || knownTrack?.title || prev?.trackTitle,
+    trackArtist: state.trackArtist || knownTrack?.artist || prev?.trackArtist,
+    trackCoverUrl: state.trackCoverUrl || knownTrack?.coverUrl || prev?.trackCoverUrl,
+    updatedAt: Date.now(),
+  }
+  downloadStates.set(trackId, merged)
+  if (knownTrack) {
+    upsertPersistedJob(knownTrack, merged)
+  }
   listeners.forEach((fn) => {
     try {
-      fn(trackId, state)
+      fn(trackId, merged)
     } catch {
       // Ignore subscriber errors
     }
@@ -295,11 +394,13 @@ function installGlobalBridgeCallbacks(): void {
   if (!w) return
 
   w.__raiwaveNativeDownloadProgress = (trackId, percent, downloadedBytes, totalBytes) => {
+    const bps = computeSpeed(trackId, downloadedBytes)
     notifyState(trackId, {
       status: 'downloading',
       progress: Math.max(0, Math.min(99, Math.round(percent))),
       downloadedBytes,
       totalBytes,
+      speedBytesPerSec: bps,
     })
   }
 
@@ -418,17 +519,23 @@ export const offlineService = {
   async verifyAndSyncVault(): Promise<string[]> {
     const records = await getAllRecords()
     const validIds: string[] = []
+    const validSet = new Set<string>()
 
     for (const rec of records) {
       const isValid = await this.verifyNativeRecord(rec)
       if (isValid) {
         validIds.push(rec.id)
-        notifyState(rec.id, {
-          status: 'downloaded',
-          progress: 100,
-          sizeBytes: rec.sizeBytes,
-          localUrl: rec.localUrl,
-        })
+        validSet.add(rec.id)
+        notifyState(
+          rec.id,
+          {
+            status: 'downloaded',
+            progress: 100,
+            sizeBytes: rec.sizeBytes,
+            localUrl: rec.localUrl,
+          },
+          rec.track
+        )
       } else {
         // Purge fake 44-byte WAV stubs or missing native files
         await deleteRecord(rec.id)
@@ -437,7 +544,80 @@ export const offlineService = {
     }
 
     writeOfflineIds(validIds)
+
+    // Restore unfinished/paused/failed jobs across app restarts
+    const savedJobs = loadPersistedJobs()
+    let jobsChanged = false
+    for (const [id, job] of Object.entries(savedJobs)) {
+      if (validSet.has(id)) {
+        delete savedJobs[id]
+        jobsChanged = true
+        continue
+      }
+      if (job?.track && !activeDownloads.has(id)) {
+        jobTrackRegistry.set(id, job.track)
+        downloadStates.set(id, {
+          status: job.status,
+          progress: job.progress || 0,
+          downloadedBytes: job.downloadedBytes,
+          totalBytes: job.totalBytes,
+          error: job.error,
+          trackTitle: job.track.title,
+          trackArtist: job.track.artist,
+          trackCoverUrl: job.track.coverUrl,
+          updatedAt: job.updatedAt,
+        })
+      }
+    }
+    if (jobsChanged) savePersistedJobs(savedJobs)
+
     return validIds
+  },
+
+  getDownloadJobs(): PersistedDownloadJob[] {
+    const jobs = loadPersistedJobs()
+    return Object.values(jobs).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
+  },
+
+  clearDownloadJobs(): void {
+    const jobs = loadPersistedJobs()
+    for (const id of Object.keys(jobs)) {
+      if (!activeDownloads.has(id)) {
+        downloadStates.delete(id)
+        delete jobs[id]
+      }
+    }
+    savePersistedJobs(jobs)
+    listeners.forEach((fn) => {
+      try {
+        fn('__cleared__', { status: 'idle', progress: 0 })
+      } catch {}
+    })
+  },
+
+  async getStorageStats(): Promise<{
+    downloadedCount: number
+    totalVaultBytes: number
+    quotaBytes?: number
+    usageBytes?: number
+  }> {
+    const items = await this.getOfflineVaultItems()
+    const totalVaultBytes = items.reduce((acc, item) => acc + (item.sizeBytes || 0), 0)
+    let quotaBytes: number | undefined
+    let usageBytes: number | undefined
+    try {
+      if (typeof navigator !== 'undefined' && navigator.storage?.estimate) {
+        const est = await navigator.storage.estimate()
+        quotaBytes = est.quota
+        usageBytes = est.usage
+      }
+    } catch {}
+    return {
+      downloadedCount: items.length,
+      totalVaultBytes,
+      quotaBytes,
+      usageBytes,
+    }
   },
 
   async getOfflineVaultItems(): Promise<OfflineVaultItem[]> {
@@ -555,10 +735,39 @@ export const offlineService = {
       }
     }
 
+    // Verify available storage quota on browser before starting large transfer
+    try {
+      if (
+        !hasAndroidOfflineBridge() &&
+        !hasDesktopOfflineBridge() &&
+        typeof navigator !== 'undefined' &&
+        navigator.storage?.estimate
+      ) {
+        const est = await navigator.storage.estimate()
+        if (est.quota && est.usage !== undefined && est.quota - est.usage < 8 * 1024 * 1024) {
+          const reason = 'Low browser storage quota remaining (< 8 MB free).'
+          notifyState(track.id, { status: 'failed', progress: 0, error: reason }, track)
+          return { success: false, error: reason }
+        }
+      }
+    } catch {}
+
     const job = (async (): Promise<DownloadResult> => {
       installGlobalBridgeCallbacks()
+      webPausedIds.delete(track.id)
+      speedTrackers.delete(track.id)
       const audioUrl = track.audioUrl!.trim()
-      notifyState(track.id, { status: 'downloading', progress: 1 })
+      const prevState = downloadStates.get(track.id)
+      notifyState(
+        track.id,
+        {
+          status: 'downloading',
+          progress: prevState?.status === 'paused' ? Math.max(1, prevState.progress || 1) : 1,
+          downloadedBytes: prevState?.status === 'paused' ? prevState.downloadedBytes : 0,
+          totalBytes: prevState?.status === 'paused' ? prevState.totalBytes : undefined,
+        },
+        track
+      )
 
       // Path A: Native Android or Windows Desktop persistent filesystem downloader
       if (hasAndroidOfflineBridge() || hasDesktopOfflineBridge()) {
@@ -581,37 +790,68 @@ export const offlineService = {
           }
         })
 
+        speedTrackers.delete(track.id)
         if (!nativeRes.success) {
+          if (nativeRes.error === 'paused') {
+            const pct = prevState?.totalBytes && nativeRes.sizeBytes > 0
+              ? Math.min(99, Math.round((nativeRes.sizeBytes * 100) / prevState.totalBytes))
+              : downloadStates.get(track.id)?.progress || 1
+            notifyState(
+              track.id,
+              {
+                status: 'paused',
+                progress: pct,
+                downloadedBytes: nativeRes.sizeBytes || downloadStates.get(track.id)?.downloadedBytes,
+                totalBytes: downloadStates.get(track.id)?.totalBytes,
+                speedBytesPerSec: undefined,
+              },
+              track
+            )
+            return { success: false, paused: true, error: 'Download paused' }
+          }
           if (nativeRes.error === 'cancelled') {
-            notifyState(track.id, { status: 'cancelled', progress: 0 })
+            notifyState(track.id, { status: 'cancelled', progress: 0 }, track)
             return { success: false, cancelled: true, error: 'Download cancelled' }
           }
-          notifyState(track.id, {
-            status: 'failed',
-            progress: 0,
-            error: nativeRes.error || 'Download failed',
-          })
+          notifyState(
+            track.id,
+            {
+              status: 'failed',
+              progress: 0,
+              downloadedBytes: nativeRes.sizeBytes || undefined,
+              error: nativeRes.error || 'Download failed',
+            },
+            track
+          )
           return { success: false, error: nativeRes.error || 'Download failed' }
         }
 
         if (nativeRes.sizeBytes <= MIN_VALID_AUDIO_BYTES || !nativeRes.localUrl) {
-          notifyState(track.id, {
-            status: 'failed',
-            progress: 0,
-            error: 'Downloaded file failed integrity check.',
-          })
+          notifyState(
+            track.id,
+            {
+              status: 'failed',
+              progress: 0,
+              error: 'Downloaded file failed integrity check.',
+            },
+            track
+          )
           return { success: false, error: 'Downloaded file failed integrity check.' }
         }
 
-        notifyState(track.id, { status: 'verifying', progress: 99, sizeBytes: nativeRes.sizeBytes })
+        notifyState(track.id, { status: 'verifying', progress: 99, sizeBytes: nativeRes.sizeBytes }, track)
         const playable = await verifyAudioUrlPlayable(nativeRes.localUrl)
         if (!playable) {
           await this.removeTrackOffline(track.id)
-          notifyState(track.id, {
-            status: 'failed',
-            progress: 0,
-            error: 'Audio verification failed: file is unplayable.',
-          })
+          notifyState(
+            track.id,
+            {
+              status: 'failed',
+              progress: 0,
+              error: 'Audio verification failed: file is unplayable.',
+            },
+            track
+          )
           return { success: false, error: 'Audio verification failed: file is unplayable.' }
         }
 
@@ -627,12 +867,16 @@ export const offlineService = {
         }
         await putRecord(record)
         addOfflineId(track.id)
-        notifyState(track.id, {
-          status: 'downloaded',
-          progress: 100,
-          sizeBytes: nativeRes.sizeBytes,
-          localUrl: nativeRes.localUrl,
-        })
+        notifyState(
+          track.id,
+          {
+            status: 'downloaded',
+            progress: 100,
+            sizeBytes: nativeRes.sizeBytes,
+            localUrl: nativeRes.localUrl,
+          },
+          track
+        )
         return {
           success: true,
           sizeBytes: nativeRes.sizeBytes,
@@ -672,12 +916,18 @@ export const offlineService = {
                 totalBytes > 0
                   ? Math.min(98, Math.round((received * 100) / totalBytes))
                   : Math.min(90, Math.max(5, Math.round(received / 65536)))
-              notifyState(track.id, {
-                status: 'downloading',
-                progress: pct,
-                downloadedBytes: received,
-                totalBytes: totalBytes || undefined,
-              })
+              const bps = computeSpeed(track.id, received)
+              notifyState(
+                track.id,
+                {
+                  status: 'downloading',
+                  progress: pct,
+                  downloadedBytes: received,
+                  totalBytes: totalBytes || undefined,
+                  speedBytesPerSec: bps,
+                },
+                track
+              )
             }
           }
 
@@ -693,11 +943,15 @@ export const offlineService = {
           throw new Error('Downloaded file is empty or invalid.')
         }
 
-        notifyState(track.id, {
-          status: 'verifying',
-          progress: 99,
-          sizeBytes: blob.size,
-        })
+        notifyState(
+          track.id,
+          {
+            status: 'verifying',
+            progress: 99,
+            sizeBytes: blob.size,
+          },
+          track
+        )
 
         const objectUrl = URL.createObjectURL(blob)
         let playable = false
@@ -723,25 +977,46 @@ export const offlineService = {
         }
         await putRecord(record)
         addOfflineId(track.id)
-        notifyState(track.id, {
-          status: 'downloaded',
-          progress: 100,
-          sizeBytes: blob.size,
-        })
+        notifyState(
+          track.id,
+          {
+            status: 'downloaded',
+            progress: 100,
+            sizeBytes: blob.size,
+          },
+          track
+        )
         return { success: true, sizeBytes: blob.size }
       } catch (err) {
+        speedTrackers.delete(track.id)
         const msg = err instanceof Error ? err.message : 'Download failed'
+        if (webPausedIds.has(track.id)) {
+          webPausedIds.delete(track.id)
+          const cur = downloadStates.get(track.id)
+          notifyState(
+            track.id,
+            {
+              status: 'paused',
+              progress: cur?.progress || 1,
+              downloadedBytes: cur?.downloadedBytes,
+              totalBytes: cur?.totalBytes,
+            },
+            track
+          )
+          return { success: false, paused: true, error: 'Download paused' }
+        }
         if (controller.signal.aborted || msg.toLowerCase().includes('abort')) {
-          notifyState(track.id, { status: 'cancelled', progress: 0 })
+          notifyState(track.id, { status: 'cancelled', progress: 0 }, track)
           return { success: false, cancelled: true, error: 'Download cancelled' }
         }
         const friendlyMsg =
           msg === 'Failed to fetch'
             ? 'Source host blocked browser download (use RAIWAVE app or a direct CORS-enabled source).'
             : msg
-        notifyState(track.id, { status: 'failed', progress: 0, error: friendlyMsg })
+        notifyState(track.id, { status: 'failed', progress: 0, error: friendlyMsg }, track)
         return { success: false, error: friendlyMsg }
       } finally {
+        speedTrackers.delete(track.id)
         webAbortControllers.delete(track.id)
       }
     })()
@@ -754,7 +1029,36 @@ export const offlineService = {
     }
   },
 
+  pauseDownload(trackId: string): void {
+    webPausedIds.add(trackId)
+    const controller = webAbortControllers.get(trackId)
+    if (controller) {
+      controller.abort()
+      webAbortControllers.delete(trackId)
+    }
+    const w = getWin()
+    if (w?.AndroidMedia?.pauseOfflineAudio) {
+      try {
+        w.AndroidMedia.pauseOfflineAudio(trackId)
+      } catch {}
+    } else if (hasDesktopOfflineBridge() && w?.chrome?.webview) {
+      try {
+        w.chrome.webview.postMessage({ action: 'pauseOfflineAudio', trackId })
+      } catch {}
+    }
+  },
+
+  resumeDownload(track: Track): Promise<DownloadResult> {
+    return this.saveTrackOffline(track)
+  },
+
+  retryDownload(track: Track): Promise<DownloadResult> {
+    return this.saveTrackOffline(track)
+  },
+
   cancelDownload(trackId: string): void {
+    webPausedIds.delete(trackId)
+    speedTrackers.delete(trackId)
     const controller = webAbortControllers.get(trackId)
     if (controller) {
       controller.abort()
@@ -773,6 +1077,8 @@ export const offlineService = {
       } catch {
         // Ignore bridge errors
       }
+    } else {
+      notifyState(trackId, { status: 'cancelled', progress: 0 })
     }
   },
 

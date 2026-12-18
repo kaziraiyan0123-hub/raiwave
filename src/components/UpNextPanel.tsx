@@ -16,7 +16,7 @@ import {
 } from 'lucide-react'
 import { usePlayer } from '../context/PlayerContext'
 import { EqualizerBars } from './EqualizerBars'
-import { getOptimizedArtworkUrl } from '../utils/networkImage'
+import { ArtworkImage } from './ArtworkImage'
 
 export const UpNextPanel: React.FC = () => {
   const {
@@ -206,9 +206,13 @@ export const UpNextPanel: React.FC = () => {
                     className="relative w-14 h-14 rounded-xl overflow-hidden shadow-md flex-shrink-0 cursor-pointer group/art"
                     title={isPlaying ? 'Pause' : 'Play'}
                   >
-                    <img
+                    <ArtworkImage
                       src={currentTrack.coverUrl}
+                      title={currentTrack.title}
+                      artist={currentTrack.artist}
+                      album={currentTrack.album}
                       alt={currentTrack.title}
+                      size="thumb"
                       className="w-full h-full object-cover transition-transform duration-500 group-hover/art:scale-110"
                     />
                     <div className="absolute inset-0 bg-black/40 flex items-center justify-center opacity-0 group-hover/art:opacity-100 transition-opacity">
@@ -331,10 +335,13 @@ export const UpNextPanel: React.FC = () => {
                           className="relative w-10 h-10 sm:w-11 sm:h-11 rounded-xl overflow-hidden flex-shrink-0 shadow-sm border border-white/10 cursor-pointer group/art"
                           title="Play immediately"
                         >
-                          <img
-                            src={getOptimizedArtworkUrl(track.coverUrl, 'thumb')}
+                          <ArtworkImage
+                            src={track.coverUrl}
+                            title={track.title}
+                            artist={track.artist}
+                            album={track.album}
                             alt={track.title}
-                            loading="lazy"
+                            size="thumb"
                             className="w-full h-full object-cover transition-transform duration-300 group-hover/art:scale-110"
                           />
                           <div className="absolute inset-0 bg-black/50 opacity-0 group-hover/art:opacity-100 flex items-center justify-center transition-opacity">
@@ -440,9 +447,13 @@ export const UpNextPanel: React.FC = () => {
                     className="flex items-center justify-between p-2 rounded-xl bg-white/[0.02] hover:bg-white/[0.06] border border-white/5 transition-all group"
                   >
                     <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                      <img
+                      <ArtworkImage
                         src={sug.coverUrl}
+                        title={sug.title}
+                        artist={sug.artist}
+                        album={sug.album}
                         alt={sug.title}
+                        size="thumb"
                         className="w-9 h-9 rounded-lg object-cover flex-shrink-0"
                       />
                       <div className="min-w-0 truncate">

@@ -27,11 +27,15 @@ import {
 } from '../../data/musicData'
 import { EqualizerBars } from '../EqualizerBars'
 import { useCarouselSwipe } from '../../hooks/useCarouselSwipe'
-import { recommendationEngine, TASTE_UPDATED_EVENT } from '../../services/recommendationEngine'
+import {
+  recommendationEngine,
+  TASTE_UPDATED_EVENT,
+  type DiscoveryPreference,
+} from '../../services/recommendationEngine'
 import { searchGlobalMusic } from '../../services/musicSearch'
 import { artistService } from '../../services/artistService'
 import { useNetworkStatus } from '../../hooks/useNetworkStatus'
-import { getOptimizedArtworkUrl } from '../../utils/networkImage'
+import { ArtworkImage } from '../ArtworkImage'
 import type { Track } from '../../types'
 
 export const HomeView: React.FC = () => {
@@ -71,14 +75,41 @@ export const HomeView: React.FC = () => {
 
   const { isOnline, dataSaverEnabled, isSlowConnection } = useNetworkStatus()
   const [tasteVersion, setTasteVersion] = useState(0)
+  const [discoveryPref, setDiscoveryPref] = useState<DiscoveryPreference>(() =>
+    recommendationEngine.getDiscoveryPreference()
+  )
+  const [hydratedPool, setHydratedPool] = useState<Track[]>(() =>
+    recommendationEngine.getCachedHydratedPool()
+  )
   const [categoryLiveTracks, setCategoryLiveTracks] = useState<Track[]>([])
   const [isLoadingCategory, setIsLoadingCategory] = useState(false)
 
   useEffect(() => {
-    const onTasteUpdate = () => setTasteVersion((v) => v + 1)
+    const onTasteUpdate = () => {
+      setTasteVersion((v) => v + 1)
+      setDiscoveryPref(recommendationEngine.getDiscoveryPreference())
+    }
     window.addEventListener(TASTE_UPDATED_EVENT, onTasteUpdate)
     return () => window.removeEventListener(TASTE_UPDATED_EVENT, onTasteUpdate)
   }, [])
+
+  // Hydrate personalized recommendations with real related tracks when online
+  useEffect(() => {
+    if (!isOnline) return
+    let active = true
+    const followedNames = artistService.getFollowedArtists().map((a) => a.name)
+    recommendationEngine
+      .hydratePersonalizedPool(history, likedTracks, userPlaylists, followedNames)
+      .then((tracks) => {
+        if (active && tracks.length > 0) {
+          setHydratedPool(tracks)
+        }
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [isOnline, history.length, likedTracks.length, userPlaylists.length])
 
   // Real-time top tracks or fallback sample tracks
   const liveCharts = useMemo(
@@ -127,10 +158,12 @@ export const HomeView: React.FC = () => {
       history,
       likedTracks,
       userPlaylists,
-      realtimeTopTracks
+      [...realtimeTopTracks, ...hydratedPool]
     )
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [history, likedTracks, userPlaylists, realtimeTopTracks, tasteVersion])
+  }, [history, likedTracks, userPlaylists, realtimeTopTracks, hydratedPool, tasteVersion])
+
+  const likedIdSet = useMemo(() => new Set(likedTracks.map((t) => t.id)), [likedTracks])
 
   // Filtered tracks based on active category
   const categoryFilteredTracks = useMemo(() => {
@@ -283,9 +316,13 @@ export const HomeView: React.FC = () => {
               className="flex items-center gap-3 min-w-0 flex-1 cursor-pointer"
             >
               <div className="relative w-12 h-12 sm:w-14 sm:h-14 rounded-xl overflow-hidden flex-shrink-0 shadow-md border border-white/10">
-                <img
+                <ArtworkImage
                   src={currentTrack.coverUrl}
+                  title={currentTrack.title}
+                  artist={currentTrack.artist}
+                  album={currentTrack.album}
                   alt={currentTrack.title}
+                  size="thumb"
                   className="w-full h-full object-cover"
                 />
                 {isPlaying && (
@@ -429,9 +466,13 @@ export const HomeView: React.FC = () => {
               >
                 {/* Artwork */}
                 <div className="relative aspect-square rounded-xl overflow-hidden mb-2 shadow-sm border border-white/5">
-                  <img
+                  <ArtworkImage
                     src={track.coverUrl}
+                    title={track.title}
+                    artist={track.artist}
+                    album={track.album}
                     alt={track.title}
+                    size="card"
                     className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                   />
                   <div
@@ -539,10 +580,13 @@ export const HomeView: React.FC = () => {
                       )}
                     </button>
 
-                    <img
-                      src={getOptimizedArtworkUrl(track.coverUrl, 'thumb')}
+                    <ArtworkImage
+                      src={track.coverUrl}
+                      title={track.title}
+                      artist={track.artist}
+                      album={track.album}
                       alt={track.title}
-                      loading="lazy"
+                      size="thumb"
                       className="w-10 h-10 sm:w-11 sm:h-11 rounded-lg object-cover flex-shrink-0 shadow border border-white/5"
                     />
 
@@ -691,9 +735,13 @@ export const HomeView: React.FC = () => {
                 className="w-[145px] sm:w-[160px] md:w-auto flex-shrink-0 bg-[#12141D]/90 hover:bg-[#181B27] p-2.5 sm:p-3.5 rounded-2xl cursor-pointer transition-all duration-200 border border-white/5 hover:border-purple-500/30 group shadow-md md:hover:-translate-y-1 relative overflow-hidden"
               >
                 <div className="relative mb-2 aspect-square w-full rounded-xl overflow-hidden shadow border border-white/5">
-                  <img
+                  <ArtworkImage
                     src={album.coverUrl}
+                    title={album.title}
+                    artist={album.artist}
+                    album={album.title}
                     alt={album.title}
+                    size="card"
                     className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                   />
                   <button
@@ -745,8 +793,46 @@ export const HomeView: React.FC = () => {
       </section>
 
       {/* =========================================================================
-          DYNAMIC PERSONALIZED DISCOVERY SECTIONS
+          DYNAMIC PERSONALIZED DISCOVERY SECTIONS + TUNER
          ========================================================================= */}
+      {personalizedSections.length > 0 && (
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 px-3.5 py-2.5 rounded-2xl bg-[#12141D]/80 border border-white/10">
+          <div className="min-w-0">
+            <p className="text-xs font-bold text-white font-heading">
+              Personal Taste Tuner
+            </p>
+            <p className="text-[11px] text-[#94A3B8] truncate">
+              Weighted locally from your real plays, completions, likes, playlists &amp; skips.
+            </p>
+          </div>
+          <div
+            role="group"
+            aria-label="Discovery preference"
+            className="inline-flex items-center p-1 rounded-full bg-black/40 border border-white/10 self-start sm:self-auto shrink-0"
+          >
+            {(['familiar', 'balanced', 'discover'] as const).map((mode) => {
+              const active = discoveryPref === mode
+              const label =
+                mode === 'familiar' ? 'Familiar' : mode === 'balanced' ? 'Balanced' : 'Discover'
+              return (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => recommendationEngine.setDiscoveryPreference(mode)}
+                  className={`px-3 py-1 rounded-full text-[11px] font-bold transition-all cursor-pointer ${
+                    active
+                      ? 'bg-[#8B5CF6] text-white shadow-[0_0_12px_rgba(139,92,246,0.45)]'
+                      : 'text-[#94A3B8] hover:text-white'
+                  }`}
+                >
+                  {label}
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      )}
+
       {personalizedSections.map((section) => (
         <section key={section.id} className="space-y-3">
           <div className="flex items-center justify-between gap-2">
@@ -782,10 +868,13 @@ export const HomeView: React.FC = () => {
                   }`}
                 >
                   <div className="relative aspect-square rounded-xl overflow-hidden mb-2 shadow-sm border border-white/5">
-                    <img
+                    <ArtworkImage
                       src={track.coverUrl}
+                      title={track.title}
+                      artist={track.artist}
+                      album={track.album}
                       alt={track.title}
-                      loading="lazy"
+                      size="card"
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                     />
                     <div
@@ -819,6 +908,7 @@ export const HomeView: React.FC = () => {
                       e.stopPropagation()
                       openArtist(track.artist)
                     }}
+                    title={recommendationEngine.getTrackReason(track, likedIdSet)}
                     className="text-[11px] text-[#94A3B8] truncate mt-0.5 hover:text-white hover:underline cursor-pointer"
                   >
                     {track.artist}
@@ -881,9 +971,12 @@ export const HomeView: React.FC = () => {
                 className="w-[140px] sm:w-[155px] md:w-auto flex-shrink-0 bg-[#12141D]/90 hover:bg-[#181B27] p-2.5 sm:p-3 rounded-2xl cursor-pointer transition-all duration-200 border border-white/5 hover:border-purple-500/30 group shadow-md md:hover:-translate-y-1 relative overflow-hidden"
               >
                 <div className="relative mb-2 aspect-square w-full rounded-xl overflow-hidden shadow border border-white/5">
-                  <img
+                  <ArtworkImage
                     src={pl.coverUrl}
+                    title={pl.name}
+                    artist={pl.owner || 'RAIWAVE'}
                     alt={pl.name}
+                    size="card"
                     className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                   />
                   <button
@@ -952,9 +1045,13 @@ export const HomeView: React.FC = () => {
                 className="w-[130px] sm:w-[145px] md:w-auto flex-shrink-0 bg-[#12141D]/90 hover:bg-[#181B27] p-2.5 sm:p-3 rounded-2xl cursor-pointer transition-all duration-200 border border-white/5 hover:border-purple-500/30 group shadow-md md:hover:-translate-y-1 relative"
               >
                 <div className="relative mb-2 aspect-square w-full rounded-xl overflow-hidden shadow border border-white/5">
-                  <img
+                  <ArtworkImage
                     src={track.coverUrl}
+                    title={track.title}
+                    artist={track.artist}
+                    album={track.album}
                     alt={track.title}
+                    size="card"
                     className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                   />
                   <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-full bg-purple-600/90 text-white text-[9px] font-black uppercase tracking-wider backdrop-blur-md">

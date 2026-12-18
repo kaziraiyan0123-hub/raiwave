@@ -26,7 +26,8 @@ import {
 } from '../../services/listeningStatsService'
 import { CreatePlaylistModal } from '../CreatePlaylistModal'
 import { offlineService, formatBytes, type OfflineVaultItem } from '../../services/offlineService'
-import { getOptimizedArtworkUrl } from '../../utils/networkImage'
+import { ArtworkImage } from '../ArtworkImage'
+import { DownloadManagerPanel } from '../DownloadManagerPanel'
 
 type LibraryTab = 'all' | 'offline' | 'playlists' | 'albums' | 'artists' | 'history' | 'insights'
 
@@ -406,10 +407,13 @@ export const LibraryView: React.FC = () => {
                     onClick={() => playTrack(track, savedOfflineTracks)}
                     className="flex items-center gap-2.5 p-2.5 rounded-xl bg-[#0F111A] hover:bg-[#161926] border border-white/5 cursor-pointer group transition-all"
                   >
-                    <img
-                      src={getOptimizedArtworkUrl(track.coverUrl, 'thumb')}
+                    <ArtworkImage
+                      src={track.coverUrl}
+                      title={track.title}
+                      artist={track.artist}
+                      album={track.album}
                       alt={track.title}
-                      loading="lazy"
+                      size="thumb"
                       className="w-11 h-11 rounded-lg object-cover flex-shrink-0"
                     />
                     <div className="min-w-0 flex-1">
@@ -440,6 +444,8 @@ export const LibraryView: React.FC = () => {
                 ))}
               </div>
             )}
+
+            <DownloadManagerPanel vaultItems={vaultItems} />
           </section>
         )}
 
@@ -523,9 +529,13 @@ export const LibraryView: React.FC = () => {
                     onClick={() => openAlbum(alb)}
                     className="p-3 rounded-2xl bg-[#0F111A] hover:bg-[#161926] border border-white/5 cursor-pointer group transition-all hover:-translate-y-1 shadow-lg"
                   >
-                    <img
+                    <ArtworkImage
                       src={alb.coverUrl}
+                      title={alb.title}
+                      artist={alb.artist}
+                      album={alb.title}
                       alt={alb.title}
+                      size="card"
                       className="w-full aspect-square object-cover rounded-xl mb-2.5 shadow group-hover:scale-105 transition-transform duration-300"
                     />
                     <h4 className="text-xs sm:text-sm font-bold text-white font-display truncate group-hover:text-[#A78BFA] transition-colors">
@@ -555,9 +565,13 @@ export const LibraryView: React.FC = () => {
                       onClick={() => openAlbum(alb)}
                       className="p-3 rounded-2xl bg-[#0F111A] hover:bg-[#161926] border border-white/5 cursor-pointer group transition-all hover:-translate-y-1 shadow-lg"
                     >
-                      <img
+                      <ArtworkImage
                         src={alb.coverUrl}
+                        title={alb.title}
+                        artist={alb.artist}
+                        album={alb.title}
                         alt={alb.title}
+                        size="card"
                         className="w-full aspect-square object-cover rounded-xl mb-2.5 shadow group-hover:scale-105 transition-transform duration-300"
                       />
                       <h4 className="text-xs sm:text-sm font-bold text-white font-display truncate group-hover:text-[#A78BFA] transition-colors">
@@ -591,9 +605,11 @@ export const LibraryView: React.FC = () => {
                     className="p-3.5 rounded-2xl bg-[#0F111A] hover:bg-[#161926] border border-white/5 cursor-pointer group transition-all hover:-translate-y-1 text-center shadow-lg"
                   >
                     {art.avatarUrl ? (
-                      <img
+                      <ArtworkImage
                         src={art.avatarUrl}
+                        artist={art.name}
                         alt={art.name}
+                        size="thumb"
                         className="w-20 h-20 sm:w-24 sm:h-24 mx-auto rounded-full object-cover mb-2.5 shadow-md group-hover:scale-105 transition-transform duration-300 border-2 border-[#8B5CF6]/25"
                       />
                     ) : (
@@ -650,7 +666,15 @@ export const LibraryView: React.FC = () => {
                   onClick={() => playTrack(t, history)}
                   className="flex items-center gap-3 p-2.5 rounded-xl bg-[#0F111A] hover:bg-[#161926] border border-white/5 cursor-pointer group"
                 >
-                  <img src={t.coverUrl} alt={t.title} className="w-10 h-10 rounded-lg object-cover shrink-0" />
+                  <ArtworkImage
+                    src={t.coverUrl}
+                    title={t.title}
+                    artist={t.artist}
+                    album={t.album}
+                    alt={t.title}
+                    size="thumb"
+                    className="w-10 h-10 rounded-lg object-cover shrink-0"
+                  />
                   <div className="min-w-0 flex-1">
                     <p className="text-xs sm:text-sm font-bold text-white truncate group-hover:text-[#A78BFA]">
                       {t.title}

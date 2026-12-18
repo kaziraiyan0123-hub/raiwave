@@ -15,6 +15,7 @@ import { usePlayer } from '../../context/PlayerContext'
 import { artistService } from '../../services/artistService'
 import { searchGlobalMusic } from '../../services/musicSearch'
 import { EqualizerBars } from '../EqualizerBars'
+import { ArtworkImage } from '../ArtworkImage'
 
 export const ArtistView: React.FC = () => {
   const {
@@ -147,20 +148,28 @@ export const ArtistView: React.FC = () => {
     <div className="select-none pb-44 md:pb-28 w-full max-w-full touch-pan-y">
       {/* 1. Immersive Hero Banner with Gradient Fade */}
       <div
-        className="relative min-h-[260px] sm:min-h-[320px] flex items-end p-4 sm:p-8 bg-cover bg-center overflow-hidden touch-pan-y bg-[#131024]"
-        style={
-          selectedArtist.headerImage || selectedArtist.avatarUrl
-            ? {
-                backgroundImage: `linear-gradient(to bottom, rgba(11,13,19,0.3) 0%, rgba(11,13,19,0.82) 65%, #0B0D13 100%), url(${
-                  selectedArtist.headerImage || selectedArtist.avatarUrl
-                })`,
-              }
-            : {
-                backgroundImage:
-                  'linear-gradient(135deg, rgba(124,58,237,0.35) 0%, rgba(19,16,36,0.92) 65%, #0B0D13 100%)',
-              }
-        }
+        className="relative min-h-[260px] sm:min-h-[320px] flex items-end p-4 sm:p-8 overflow-hidden touch-pan-y bg-[#131024]"
+        style={{
+          backgroundImage:
+            'linear-gradient(135deg, rgba(124,58,237,0.35) 0%, rgba(19,16,36,0.92) 65%, #0B0D13 100%)',
+        }}
       >
+        <ArtworkImage
+          src={selectedArtist.headerImage || selectedArtist.avatarUrl}
+          artist={selectedArtist.name}
+          title={selectedArtist.topTracks?.[0]?.title}
+          alt={selectedArtist.name}
+          size="hero"
+          className="absolute inset-0 w-full h-full object-cover"
+          fallbackClassName="absolute inset-0 w-full h-full bg-gradient-to-br from-[#2E1A47] via-[#131024] to-[#0B0D13] flex items-center justify-center opacity-70"
+        />
+        <div
+          className="absolute inset-0 pointer-events-none"
+          style={{
+            background:
+              'linear-gradient(to bottom, rgba(11,13,19,0.28) 0%, rgba(11,13,19,0.82) 65%, #0B0D13 100%)',
+          }}
+        />
         {/* Mobile In-Page Back Button */}
         <button
           onClick={goBack}
@@ -299,12 +308,17 @@ export const ArtistView: React.FC = () => {
                       )}
                     </div>
 
-                    <img
-                      src={track.coverUrl}
-                      alt={track.title}
-                      loading="lazy"
-                      className="w-10 h-10 sm:w-11 sm:h-11 rounded-lg object-cover flex-shrink-0 shadow border border-white/5"
-                    />
+                    <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-lg overflow-hidden flex-shrink-0 shadow border border-white/5">
+                      <ArtworkImage
+                        src={track.coverUrl}
+                        title={track.title}
+                        artist={track.artist}
+                        album={track.album}
+                        alt={track.title}
+                        size="thumb"
+                        className="w-full h-full object-cover"
+                      />
+                    </div>
 
                     <div className="truncate flex-1 min-w-0">
                       <p
@@ -429,12 +443,17 @@ export const ArtistView: React.FC = () => {
                   onClick={() => openAlbum(album)}
                   className="p-3 rounded-2xl bg-[#12141D] hover:bg-[#181B27] border border-white/5 cursor-pointer group transition-all hover:-translate-y-1 shadow-lg"
                 >
-                  <img
-                    src={album.coverUrl}
-                    alt={album.title}
-                    loading="lazy"
-                    className="w-full aspect-square rounded-xl object-cover mb-2.5 shadow group-hover:scale-105 transition-transform"
-                  />
+                  <div className="w-full aspect-square rounded-xl overflow-hidden mb-2.5 shadow border border-white/5">
+                    <ArtworkImage
+                      src={album.coverUrl}
+                      title={album.title}
+                      artist={album.artist}
+                      album={album.title}
+                      alt={album.title}
+                      size="card"
+                      className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                    />
+                  </div>
                   <h4 className="text-xs sm:text-sm font-bold text-white font-display truncate group-hover:text-purple-400 transition-colors">
                     {album.title}
                   </h4>
@@ -450,12 +469,17 @@ export const ArtistView: React.FC = () => {
                   onClick={() => openAlbum(ep)}
                   className="p-3 rounded-2xl bg-[#12141D] hover:bg-[#181B27] border border-white/5 cursor-pointer group transition-all hover:-translate-y-1 shadow-lg"
                 >
-                  <img
-                    src={ep.coverUrl}
-                    alt={ep.title}
-                    loading="lazy"
-                    className="w-full aspect-square rounded-xl object-cover mb-2.5 shadow group-hover:scale-105 transition-transform"
-                  />
+                  <div className="w-full aspect-square rounded-xl overflow-hidden mb-2.5 shadow border border-white/5">
+                    <ArtworkImage
+                      src={ep.coverUrl}
+                      title={ep.title}
+                      artist={ep.artist}
+                      album={ep.title}
+                      alt={ep.title}
+                      size="card"
+                      className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                    />
+                  </div>
                   <h4 className="text-xs sm:text-sm font-bold text-white font-display truncate group-hover:text-purple-400 transition-colors">
                     {ep.title}
                   </h4>
@@ -471,12 +495,17 @@ export const ArtistView: React.FC = () => {
                   onClick={() => playTrack(single, tracks.length > 0 ? tracks : singles)}
                   className="p-3 rounded-2xl bg-[#12141D] hover:bg-[#181B27] border border-white/5 cursor-pointer group transition-all hover:-translate-y-1 shadow-lg"
                 >
-                  <img
-                    src={single.coverUrl}
-                    alt={single.title}
-                    loading="lazy"
-                    className="w-full aspect-square rounded-xl object-cover mb-2.5 shadow group-hover:scale-105 transition-transform"
-                  />
+                  <div className="w-full aspect-square rounded-xl overflow-hidden mb-2.5 shadow border border-white/5">
+                    <ArtworkImage
+                      src={single.coverUrl}
+                      title={single.title}
+                      artist={single.artist}
+                      album={single.album}
+                      alt={single.title}
+                      size="card"
+                      className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                    />
+                  </div>
                   <h4 className="text-xs sm:text-sm font-bold text-white font-display truncate group-hover:text-purple-400 transition-colors">
                     {single.title}
                   </h4>
@@ -500,12 +529,17 @@ export const ArtistView: React.FC = () => {
                   onClick={() => openAlbum(item)}
                   className="p-3 rounded-2xl bg-[#12141D] hover:bg-[#181B27] border border-white/5 cursor-pointer group transition-all hover:-translate-y-1 shadow-lg"
                 >
-                  <img
-                    src={item.coverUrl}
-                    alt={item.title}
-                    loading="lazy"
-                    className="w-full aspect-square rounded-xl object-cover mb-2.5 shadow group-hover:scale-105 transition-transform"
-                  />
+                  <div className="w-full aspect-square rounded-xl overflow-hidden mb-2.5 shadow border border-white/5">
+                    <ArtworkImage
+                      src={item.coverUrl}
+                      title={item.title}
+                      artist={item.artist}
+                      album={item.title}
+                      alt={item.title}
+                      size="card"
+                      className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                    />
+                  </div>
                   <h4 className="text-xs sm:text-sm font-bold text-white font-display truncate group-hover:text-purple-400 transition-colors">
                     {item.title}
                   </h4>
@@ -532,12 +566,16 @@ export const ArtistView: React.FC = () => {
                   className="p-3 rounded-2xl bg-[#12141D] hover:bg-[#181B27] border border-white/5 cursor-pointer group transition-all hover:-translate-y-1 text-center shadow-lg"
                 >
                   {rel.avatarUrl ? (
-                    <img
-                      src={rel.avatarUrl}
-                      alt={rel.name}
-                      loading="lazy"
-                      className="w-20 h-20 mx-auto rounded-full object-cover mb-2 shadow group-hover:scale-105 transition-transform border border-purple-500/20"
-                    />
+                    <div className="w-20 h-20 mx-auto rounded-full overflow-hidden mb-2 shadow border border-purple-500/20">
+                      <ArtworkImage
+                        src={rel.avatarUrl}
+                        title={rel.name}
+                        artist={rel.name}
+                        alt={rel.name}
+                        size="thumb"
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                      />
+                    </div>
                   ) : (
                     <div className="w-20 h-20 mx-auto rounded-full bg-purple-600/20 border border-purple-500/30 flex items-center justify-center text-white font-black text-xl mb-2 shadow">
                       {rel.name.charAt(0).toUpperCase()}

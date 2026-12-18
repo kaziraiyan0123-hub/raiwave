@@ -2,6 +2,7 @@ import React, { useState } from 'react'
 import { Play, Pause, SkipBack, SkipForward, Heart, Sparkles } from 'lucide-react'
 import { usePlayer } from '../context/PlayerContext'
 import { EqualizerBars } from './EqualizerBars'
+import { ArtworkImage } from './ArtworkImage'
 
 export const RightCompanionPane: React.FC = () => {
   const {
@@ -64,9 +65,13 @@ export const RightCompanionPane: React.FC = () => {
 
         {/* Artwork */}
         <div className="relative w-full h-36 rounded-xl overflow-hidden shadow-lg border border-white/10 z-10">
-          <img
+          <ArtworkImage
             src={activeTrack.coverUrl}
+            title={activeTrack.title}
+            artist={activeTrack.artist}
+            album={activeTrack.album}
             alt={activeTrack.title}
+            size="card"
             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
           />
           <div className="absolute inset-0 bg-gradient-to-t from-[#0B0D13]/80 via-transparent to-transparent pointer-events-none" />
@@ -212,9 +217,13 @@ export const RightCompanionPane: React.FC = () => {
                 }`}
               >
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <img
+                  <ArtworkImage
                     src={track.coverUrl}
+                    title={track.title}
+                    artist={track.artist}
+                    album={track.album}
                     alt={track.title}
+                    size="thumb"
                     className="w-8 h-8 rounded-lg object-cover flex-shrink-0"
                   />
                   <div className="flex flex-col truncate">
