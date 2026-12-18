@@ -138,6 +138,11 @@ public class MainActivity extends AppCompatActivity {
         public void onWindowFocusChanged(boolean hasWindowFocus) {
             super.onWindowFocusChanged(true);
         }
+
+        @Override
+        public int getWindowVisibility() {
+            return View.VISIBLE;
+        }
     }
 
     @Override
@@ -203,6 +208,9 @@ public class MainActivity extends AppCompatActivity {
 
     private void configureWebView() {
         WebView.setWebContentsDebuggingEnabled(true);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
+        }
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
@@ -837,12 +845,18 @@ public class MainActivity extends AppCompatActivity {
     protected void onPause() {
         super.onPause();
         // Do NOT pause WebView audio or timers when minimized so music continues in background!
+        if (webView != null) {
+            webView.resumeTimers();
+        }
     }
 
     @Override
     protected void onStop() {
         super.onStop();
         // Do NOT pause WebView audio or timers when minimized or phone screen is locked!
+        if (webView != null) {
+            webView.resumeTimers();
+        }
     }
 
     @Override

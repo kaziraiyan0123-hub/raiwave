@@ -1744,6 +1744,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       return
     }
 
+    recoveryAttemptsRef.current = 0
     lastPlayTimeRef.current = Date.now()
     if (currentEngineRef.current === 'audio' && audioRef.current) {
       visualizerAudioService.stopEqPreviewTone()

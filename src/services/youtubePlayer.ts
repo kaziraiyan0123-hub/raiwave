@@ -59,6 +59,7 @@ class YouTubeService {
   private isApiLoaded = false
   private isReady = false
   private currentVideoId: string | null = null
+  private hasPlayerError = false
   private pendingVideoId: string | null = null
   private pendingStartSeconds = 0
   private pendingPlayOnReady = false
@@ -176,6 +177,7 @@ class YouTubeService {
 
             if (event.data === ps.PLAYING) {
               this.clearPauseRecoveryTimer()
+              this.hasPlayerError = false
               this.isExplicitlyPaused = false
               this.isTransitioning = false
               if (this.playingStartedAt === 0) {
@@ -240,6 +242,7 @@ class YouTubeService {
           },
           onError: (event) => {
             this.clearPauseRecoveryTimer()
+            this.hasPlayerError = true
             console.warn('YouTube Player error code:', event.data)
             this.onErrorCb?.(event.data)
           },
@@ -284,6 +287,7 @@ class YouTubeService {
 
   public loadVideo(videoId: string, playImmediately = true, startSeconds = 0) {
     this.clearPauseRecoveryTimer()
+    this.hasPlayerError = false
     this.isExplicitlyPaused = !playImmediately
     this.isTransitioning = true
     this.unintendedPauseRetries = 0
@@ -328,6 +332,10 @@ class YouTubeService {
     this.clearPauseRecoveryTimer()
     this.isExplicitlyPaused = false
     this.unintendedPauseRetries = 0
+    if (this.hasPlayerError && this.currentVideoId) {
+      this.loadVideo(this.currentVideoId, true, this.lastKnownPositionSec)
+      return
+    }
     if (this.player && this.isReady && typeof this.player.playVideo === 'function') {
       try {
         this.applyTargetVolume()
